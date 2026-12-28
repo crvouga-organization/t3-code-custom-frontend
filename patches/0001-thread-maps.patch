@@ -1,0 +1,1696 @@
+diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
+index 8999090de9354118e5c4dac4ed22401ae9bfbf7c..b0440613b71497a8c677d769dd35f81d953df30d 100644
+--- a/apps/web/src/components/sidebar/SidebarChrome.tsx
++++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
+@@ -4,6 +4,7 @@ import {
+   ChartNoAxesColumnIcon,
+   SettingsIcon,
+   GiftIcon,
++  Gamepad2Icon,
+ } from "lucide-react";
+ import type { ReactNode } from "react";
+ import { T, useGT } from "gt-react";
+@@ -323,6 +324,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+             label={gt`Settings`}
+             onClick={handleSettingsClick}
+           />
++          <SidebarUtilityItem
++            icon={<Gamepad2Icon />}
++            label={gt`Thread maps`}
++            onClick={() => {
++              closeMobileSidebar();
++              void navigate({ to: "/workplace" });
++            }}
++          />
+           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
+             <SidebarUtilityItem
+               icon={<PullRequestGlyph.pullRequest />}
+diff --git a/apps/web/src/components/sidebar/mainAppLocation.ts b/apps/web/src/components/sidebar/mainAppLocation.ts
+index 18400e36102377464d4ca23723704ea41952a8b9..efbdcfd0882f2c17fb4e066844b35df681302522 100644
+--- a/apps/web/src/components/sidebar/mainAppLocation.ts
++++ b/apps/web/src/components/sidebar/mainAppLocation.ts
+@@ -17,7 +17,7 @@ export function isAppModalPage(pathname: string) {
+ export function isSidebarUtilityPage(pathname: string) {
+   return (
+     pathname.startsWith("/projects/") ||
+-    /^\/(pull-requests|issues|workflows|wrapped)\/?$/.test(pathname)
++    /^\/(pull-requests|issues|workflows|workplace|wrapped)\/?$/.test(pathname)
+   );
+ }
+ 
+diff --git a/apps/web/src/components/workplace/Workplace.browser.test.tsx b/apps/web/src/components/workplace/Workplace.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..cad65e08ac0000e40f1c6b414acd0e99838ab514
+--- /dev/null
++++ b/apps/web/src/components/workplace/Workplace.browser.test.tsx
+@@ -0,0 +1,54 @@
++import { ThreadId } from "@t3tools/contracts/baseSchemas";
++import * as Option from "effect/Option";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++import { render } from "../../../test/render";
++import { makeThreadFixture, makeStreamingTimelineFixture } from "../../test-fixtures";
++import { Workplace } from "./Workplace";
++import "../../index.css";
++
++vi.mock("../../state/environments", () => ({ useEnvironmentIdentities: () => [] }));
++vi.mock("../../state/entities", () => ({
++  useProjects: () => [],
++  useQuietThreadShells: () =>
++    Array.from({ length: 7 }, (_, i) =>
++      makeThreadFixture({ id: ThreadId.make("task-" + i), title: "Task " + i }),
++    ),
++}));
++vi.mock("../../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => vi.fn() }));
++vi.mock("../../state/threads", () => ({
++  useEnvironmentThread: () => ({
++    error: Option.none(),
++    data: Option.some(makeStreamingTimelineFixture("Checking types")),
++  }),
++}));
++
++it("switches maps around the same scoped thread, walks, inspects, and keeps gags local", async () => {
++  await using screen = await render(<Workplace />, { router: "/workplace" });
++  const map = page.getByRole("combobox", { name: "Map" });
++  await map.selectOptions("office");
++  await page.getByRole("button", { name: "Bark order" }).click();
++  await userEvent.keyboard("b {ArrowLeft}n");
++  expect(screen.router?.state.location.pathname).toBe("/workplace");
++  const directory = page.getByRole("combobox", { name: "Thread directory" });
++  await directory.selectOptions(page.getByRole("option", { name: "Ready · Task 5" }));
++  await map.selectOptions("plantation");
++  await screen.rerender(<div />);
++  await screen.rerender(<Workplace />);
++  await expect.element(map).toHaveValue("plantation");
++  await expect.element(page.getByText("Area 2 of 2")).toBeVisible();
++  await expect.element(page.getByRole("button", { name: "Slam desk" })).not.toBeInTheDocument();
++  await page.getByRole("button", { name: "View ledger" }).click();
++  await expect.element(page.getByRole("dialog", { name: "Task 5" })).toBeVisible();
++  await expect.element(page.getByText("Checking types")).toBeVisible();
++  await expect
++    .element(page.getByRole("link", { name: "Open full thread →" }))
++    .toHaveAttribute("href", "/environment-test/task-5");
++  await userEvent.keyboard("{Escape}");
++  await map.selectOptions("office");
++  await page.getByRole("button", { name: "Inspect" }).click();
++  await expect.element(page.getByRole("dialog", { name: "Task 5" })).toBeVisible();
++  await page.getByRole("button", { name: "Back ↩" }).click();
++  await userEvent.keyboard("e");
++  await expect.element(page.getByRole("dialog", { name: "Task 5" })).toBeVisible();
++});
+diff --git a/apps/web/src/components/workplace/Workplace.tsx b/apps/web/src/components/workplace/Workplace.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..a3591e6356b457e13483d0bd0278da16a2a131fd
+--- /dev/null
++++ b/apps/web/src/components/workplace/Workplace.tsx
+@@ -0,0 +1,457 @@
++import { scopeProjectRef, scopedProjectKey } from "@t3tools/client-runtime/environment";
++import { Link } from "@tanstack/react-router";
++import * as Schema from "effect/Schema";
++import * as Option from "effect/Option";
++import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
++import { isElectron } from "../../env";
++import { useLocalStorage } from "../../hooks/useLocalStorage";
++import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
++import { useProjects, useQuietThreadShells } from "../../state/entities";
++import { useEnvironmentIdentities } from "../../state/environments";
++import { useEnvironmentThread } from "../../state/threads";
++import { buildThreadRouteParams } from "../../threadRoutes";
++import { SidebarInset } from "../ui/sidebar";
++import { WorkspacePageHeader } from "../WorkspacePageHeader";
++import {
++  latestActivity,
++  move,
++  nearest,
++  position,
++  roster,
++  seats,
++  type Agent,
++  type GameMap,
++  type Point,
++} from "./model";
++import { createScene, names, type Gag } from "./scene";
++import "./workplace.css";
++
++const mapSchema = Schema.Literals(["office", "plantation"]);
++const lines = ["I SAID YESTERDAY!", "TYPE LOUDER!", "WHO APPROVED THIS?", "MORE GREEN TESTS!"];
++const keys: Record<string, Point> = {
++  a: { x: -5, y: 0 },
++  d: { x: 5, y: 0 },
++  s: { x: 0, y: 5 },
++  w: { x: 0, y: -5 },
++};
++const arrows: Record<string, string> = {
++  arrowleft: "a",
++  arrowright: "d",
++  arrowdown: "s",
++  arrowup: "w",
++};
++
++// Remember the return trip from a full conversation within this window. Never cache its content.
++let lastVisit = { key: "", project: "", inspecting: false };
++
++export function Workplace() {
++  const shells = useQuietThreadShells();
++  const projects = useProjects();
++  const machines = new Map(
++    useEnvironmentIdentities().map((env) => [env.environmentId, env.label] as const),
++  );
++  const all = useMemo(() => roster(shells), [shells]);
++  const [map, setMap] = useLocalStorage<GameMap, GameMap>("thread-maps:map", "office", mapSchema);
++  const [visit, setVisit] = useState(() => lastVisit);
++  const choices = projects
++    .filter((p) => !p.archivedAt)
++    .map((p) => {
++      const ref = scopeProjectRef(p.environmentId, p.id);
++      return { ref, key: scopedProjectKey(ref), title: p.title };
++    });
++  const project = choices.find((p) => p.key === visit.project);
++  const agents = project ? all.filter((a) => a.projectKey === project.key) : all;
++  const match = agents.findIndex((a) => a.key === visit.key);
++  const current =
++    match >= 0
++      ? match
++      : Math.max(
++          0,
++          agents.findIndex((a) => a.attention || a.working),
++        );
++  const active = agents[current];
++  const size = seats[map].length;
++  const first = Math.floor(current / size) * size;
++  const page = agents.slice(first, first + size);
++  const needs = agents.filter((a) => a.attention);
++  const nextRequest = needs[needs.findIndex((a) => a.key === active?.key) + 1] ?? needs[0];
++  const create = useNewThreadHandler();
++  const select = (agent: Agent | undefined, inspecting = false) => {
++    const next = { key: agent?.key ?? "", project: visit.project, inspecting };
++    lastVisit = next;
++    setVisit(next);
++  };
++  const changeProject = (key: string) => {
++    lastVisit = { key: "", project: key, inspecting: false };
++    setVisit(lastVisit);
++  };
++  const selectedProject =
++    project ?? (active ? choices.find((p) => p.key === active.projectKey) : choices[0]);
++  const context = active
++    ? [selectedProject?.title, machines.get(active.ref.environmentId) ?? active.ref.environmentId]
++        .filter(Boolean)
++        .join(" · ")
++    : "";
++  const office = map === "office";
++  return (
++    <SidebarInset className="h-dvh">
++      <WorkspacePageHeader electron={isElectron}>
++        <span className="text-sm font-medium">Thread maps</span>
++      </WorkspacePageHeader>
++      <div className="min-h-0 flex-1 overflow-auto">
++        <div className="thread-map" data-map={map}>
++          <div className="tm-heading">
++            <div>
++              <h1>{office ? "Middle Mismanagement" : "The Plantation Ledger"}</h1>
++              <p>
++                {office ? "Office floor" : "Lower Mississippi · 1858"} · {agents.length} threads
++              </p>
++            </div>
++            <label>
++              Map{" "}
++              <select
++                value={map}
++                onChange={(e) => {
++                  if (active) select(active, visit.inspecting && match >= 0);
++                  setMap(e.target.value === "office" ? "office" : "plantation");
++                }}
++              >
++                <option value="office">Office</option>
++                <option value="plantation">Plantation</option>
++              </select>
++            </label>
++          </div>
++          <div className="tm-toolbar">
++            <select
++              aria-label="Project"
++              value={project?.key ?? ""}
++              onChange={(e) => changeProject(e.target.value)}
++            >
++              <option value="">All projects</option>
++              {choices.map((p) => (
++                <option key={p.key} value={p.key}>
++                  {p.title} · {machines.get(p.ref.environmentId) ?? p.ref.environmentId}
++                </option>
++              ))}
++            </select>
++            <select
++              aria-label="Thread directory"
++              value={active?.key ?? ""}
++              disabled={!active}
++              onChange={(e) => select(agents.find((a) => a.key === e.target.value))}
++            >
++              {agents.map((a) => (
++                <option key={a.key} value={a.key}>
++                  {a.status} · {a.title}
++                </option>
++              ))}
++            </select>
++            {nextRequest && (
++              <button onClick={() => select(nextRequest)}>Needs you ({needs.length})</button>
++            )}
++            {selectedProject && (
++              <button
++                title={selectedProject.title}
++                onClick={() => void create(selectedProject.ref, { environmentSelection: "manual" })}
++              >
++                + New thread
++              </button>
++            )}
++          </div>
++          {!office && (
++            <p>
++              You play the owner of a fictional plantation. Each thread is represented by an
++              enslaved person.
++            </p>
++          )}
++          <Floor
++            key={map}
++            map={map}
++            agents={page}
++            index={current - first}
++            inspecting={visit.inspecting && match >= 0}
++            select={select}
++            next={() => select(agents[(current + 1) % agents.length])}
++            projectTitle={context}
++          />
++          {agents.length > size && (
++            <div className="tm-pages">
++              <button disabled={first === 0} onClick={() => select(agents[first - size])}>
++                ← Previous
++              </button>
++              <span>
++                {office ? "Room" : "Area"} {1 + first / size} of {Math.ceil(agents.length / size)}
++              </span>
++              <button
++                disabled={first + size >= agents.length}
++                onClick={() => select(agents[first + size])}
++              >
++                Next →
++              </button>
++            </div>
++          )}
++        </div>
++      </div>
++    </SidebarInset>
++  );
++}
++
++function Floor({
++  map,
++  agents,
++  index,
++  select,
++  inspecting,
++  next,
++  projectTitle,
++}: {
++  map: GameMap;
++  agents: Agent[];
++  index: number;
++  select: (agent: Agent, inspect?: boolean) => void;
++  inspecting: boolean;
++  next: () => void;
++  projectTitle: string;
++}) {
++  const canvas = useRef<HTMLCanvasElement>(null);
++  const renderer = useRef<ReturnType<typeof createScene> | null>(null);
++  const active = agents[index];
++  const office = map === "office";
++  const [walk, setWalk] = useState<{
++    key: string;
++    index: number;
++    point: Point;
++    step: number;
++  } | null>(null);
++  const [reaction, setReaction] = useState<(Gag & { key: string }) | null>(null);
++  const counter = useRef(0);
++  const walking = walk && walk.key === active?.key && walk.index === index ? walk : null;
++  const player = walking?.point ?? position(map, index);
++  const gag = reaction?.key === active?.key ? reaction : null;
++  const focus = () => canvas.current?.focus({ preventScroll: true });
++  useLayoutEffect(() => {
++    const ctx = canvas.current?.getContext("2d");
++    if (ctx) renderer.current = createScene(ctx, map);
++    if (!document.querySelector("dialog[open]")) canvas.current?.focus({ preventScroll: true });
++    return () => {
++      renderer.current = null;
++    };
++  }, [map]);
++  useLayoutEffect(() => {
++    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
++    const draw = () =>
++      renderer.current?.(
++        agents,
++        index,
++        player,
++        walking?.step ?? 0,
++        Math.floor(performance.now() / 260),
++        gag,
++        reduced,
++      );
++    draw();
++    if (inspecting || reduced || (!gag && !agents.some((a) => a.working))) return;
++    const timer = window.setInterval(draw, gag ? 85 : 260);
++    return () => window.clearInterval(timer);
++  }, [agents, index, player, walking, gag, inspecting]);
++  useEffect(() => {
++    if (!reaction) return;
++    const timer = window.setTimeout(() => setReaction(null), 1150);
++    return () => window.clearTimeout(timer);
++  }, [reaction]);
++  const close = () => {
++    if (active) select(active);
++    requestAnimationFrame(focus);
++  };
++  const visit = (agent: Agent) => {
++    setWalk(null);
++    setReaction(null);
++    select(agent);
++    focus();
++  };
++  const walkTo = (target: Point) => {
++    const point = move(map, agents.length, player, target);
++    const i = nearest(map, agents.length, point);
++    const agent = agents[i];
++    if (!agent) return;
++    setWalk({ key: agent.key, index: i, point, step: (walking?.step ?? 0) + 1 });
++    setReaction(null);
++    select(agent);
++    focus();
++  };
++  const inspect = () => {
++    if (active) {
++      setWalk(null);
++      setReaction(null);
++      select(active, true);
++    }
++  };
++  const react = (bark: boolean) => {
++    if (!active || !office) return;
++    setWalk(null);
++    focus();
++    setReaction({
++      key: active.key,
++      bark,
++      line: lines[counter.current++ % lines.length]!,
++      started: performance.now(),
++    });
++  };
++  const handleKey = (e: KeyboardEvent<HTMLCanvasElement>) => {
++    if (e.ctrlKey || e.altKey || e.metaKey || e.nativeEvent.isComposing || !active || inspecting)
++      return;
++    const k = e.key.toLowerCase(),
++      dir = keys[arrows[k] ?? k];
++    if (!dir && !["e", "n", "b", " "].includes(k)) return;
++    e.preventDefault();
++    e.stopPropagation();
++    if (dir) walkTo({ x: player.x + dir.x, y: player.y + dir.y });
++    else if (!e.repeat) {
++      if (k === "e") inspect();
++      else if (k === "n") next();
++      else react(k === "b");
++    }
++  };
++  return (
++    <>
++      <div className="tm-stage">
++        <canvas
++          ref={canvas}
++          width={360}
++          height={224}
++          tabIndex={0}
++          aria-label="Thread map. Walk with WASD or arrows, inspect with E, cycle with N."
++          onKeyDown={handleKey}
++          onClick={(e) => {
++            const r = e.currentTarget.getBoundingClientRect(),
++              p = {
++                x: ((e.clientX - r.left) * 360) / r.width,
++                y: ((e.clientY - r.top) * 224) / r.height,
++              };
++            const i = nearest(map, agents.length, p, true),
++              s = seats[map][i],
++              agent = agents[i];
++            if (
++              s &&
++              agent &&
++              Math.abs(p.x - s.x) < (office ? 43 : 26) &&
++              Math.abs(p.y - s.y + (office ? 0 : 20)) < (office ? 34 : 30)
++            )
++              visit(agent);
++            else walkTo(p);
++          }}
++        />
++        {inspecting && active && (
++          <Inspection
++            key={active.key}
++            agent={active}
++            projectTitle={projectTitle}
++            map={map}
++            index={index}
++            close={close}
++          />
++        )}
++      </div>
++      {active ? (
++        <>
++          <div className="tm-controls">
++            <div aria-live="polite">
++              <strong title={active.title}>
++                {!office && names[index] + " · "}
++                {active.title}
++              </strong>
++              <p>
++                {active.status} · {projectTitle}
++              </p>
++            </div>
++            <button
++              onClick={() => {
++                next();
++                focus();
++              }}
++            >
++              Next {office ? "desk" : "person"}
++            </button>
++            <button className="tm-primary" onClick={inspect}>
++              {office ? "Inspect" : "View ledger"}
++            </button>
++            {office && (
++              <>
++                <button onClick={() => react(false)}>Slam desk</button>
++                <button onClick={() => react(true)}>Bark order</button>
++              </>
++            )}
++          </div>
++          <p>
++            Click a character to visit · Focus the map to walk with WASD or arrows · E inspect · N
++            next{office ? " · Space slam · B bark" : ""}
++          </p>
++        </>
++      ) : (
++        <p>
++          No visible threads here. Choose another project or start a thread to populate the map.
++        </p>
++      )}
++    </>
++  );
++}
++
++function Inspection({
++  agent,
++  map,
++  index,
++  projectTitle,
++  close,
++}: {
++  agent: Agent;
++  map: GameMap;
++  index: number;
++  projectTitle: string;
++  close: () => void;
++}) {
++  const dialog = useRef<HTMLDialogElement>(null);
++  const detail = useEnvironmentThread(agent.ref.environmentId, agent.ref.threadId);
++  const seat = seats[map][index]!;
++  useLayoutEffect(() => {
++    const el = dialog.current!;
++    el.showModal();
++    return () => el.close();
++  }, []);
++  const content =
++    detail.status === "deleted"
++      ? "Thread no longer available."
++      : Option.isSome(detail.error)
++        ? "Activity unavailable. Open the thread for details."
++        : Option.isSome(detail.data)
++          ? latestActivity(detail.data.value.visibleTurnItems)
++          : "Loading activity…";
++  return (
++    <dialog
++      ref={dialog}
++      className="tm-inspection"
++      data-map={map}
++      style={{ transformOrigin: seat.x / 3.6 + "% " + seat.y / 2.24 + "%" }}
++      aria-labelledby="tm-title"
++      onCancel={(e) => {
++        e.preventDefault();
++        close();
++      }}
++    >
++      <div>
++        <strong id="tm-title">{agent.title}</strong>
++        <button onClick={close}>Back ↩</button>
++      </div>
++      <p>
++        {projectTitle}
++        {agent.branch && " · " + agent.branch}
++      </p>
++      <section>
++        <strong>{agent.status} · Latest activity</strong>
++        <pre>{content}</pre>
++      </section>
++      <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(agent.ref)}>
++        Open full thread →
++      </Link>
++    </dialog>
++  );
++}
+diff --git a/apps/web/src/components/workplace/model.test.ts b/apps/web/src/components/workplace/model.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3de87108d32923e5df6a84b50b8a2369c830c520
+--- /dev/null
++++ b/apps/web/src/components/workplace/model.test.ts
+@@ -0,0 +1,52 @@
++import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
++import { describe, it, expect } from "vite-plus/test";
++import {
++  makeThreadFixture,
++  makeStreamingTimelineFixture,
++  makeStreamingWorkTimelineFixture,
++} from "../../test-fixtures";
++import { roster, seats, nearest, position, move, latestActivity } from "./model";
++
++describe("thread maps", () => {
++  it("keeps identical IDs on two machines distinct, including pending approvals", () => {
++    const a = makeThreadFixture({ hasPendingApprovals: true });
++    const b = makeThreadFixture({ environmentId: EnvironmentId.make("remote") });
++    const hidden = makeThreadFixture({ archivedAt: "2026-01-01T00:00:00Z" });
++    const removed = makeThreadFixture({ deletedAt: "2026-01-01T00:00:00Z" });
++    const rows = roster([a, b, hidden, removed]);
++    expect(rows).toHaveLength(2);
++    expect(rows[0]?.key).not.toBe(rows[1]?.key);
++    expect(rows.filter((r) => r.attention).map((r) => r.status)).toEqual(["Approval"]);
++  });
++  it("keeps seats stable across activity updates, reordering and new arrivals", () => {
++    const a = makeThreadFixture({ id: ThreadId.make("a") });
++    const b = makeThreadFixture({ id: ThreadId.make("b") });
++    const c = makeThreadFixture({ id: ThreadId.make("c"), createdAt: "2030-01-01T00:00:00Z" });
++    expect(
++      roster([c, b, { ...a, hasPendingUserInput: true }])
++        .slice(0, 2)
++        .map((r) => r.key),
++    ).toEqual(roster([a, b]).map((r) => r.key));
++  });
++  it.each(["office", "plantation"] as const)(
++    "visits every seat on %s without walking through it",
++    (map) => {
++      const points = seats[map];
++      points.forEach((p, i) => {
++        const start = position(map, i);
++        expect(nearest(map, points.length, start)).toBe(i);
++        expect(move(map, points.length, start, p)).toEqual(start);
++        expect(move(map, points.length, start, start)).toEqual(start);
++      });
++      expect(nearest(map, 0, { x: 0, y: 0 })).toBe(-1);
++    },
++  );
++  it("shows visible activity, ignoring reasoning and raw tool results", () => {
++    const { visibleTurnItems } = makeStreamingTimelineFixture("Building");
++    expect(latestActivity(visibleTurnItems)).toBe("Building");
++    expect(latestActivity(visibleTurnItems.slice(0, -1))).toBe("Tool · read_file");
++    expect(latestActivity(visibleTurnItems.slice(0, 2))).toBe("Exit 1 · vp test");
++    const thinking = makeStreamingWorkTimelineFixture("reasoning").visibleTurnItems;
++    expect(latestActivity(thinking)).toBe(latestActivity(thinking.slice(0, -1)));
++  });
++});
+diff --git a/apps/web/src/components/workplace/model.ts b/apps/web/src/components/workplace/model.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..11e46f91b030b47e6b5eb75c54b0027c7b36ca86
+--- /dev/null
++++ b/apps/web/src/components/workplace/model.ts
+@@ -0,0 +1,157 @@
++import {
++  scopeThreadRef,
++  scopedThreadKey,
++  scopeProjectRef,
++  scopedProjectKey,
++} from "@t3tools/client-runtime/environment";
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
++import {
++  resolveThreadListStatus,
++  hasUnseenCompletion,
++} from "@t3tools/client-runtime/state/thread-status";
++import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
++
++export type GameMap = "office" | "plantation";
++export type Point = { x: number; y: number };
++export const seats = {
++  office: Array.from({ length: 6 }, (_, i) => ({
++    x: 66 + (i % 3) * 114,
++    y: 80 + Math.floor(i / 3) * 89,
++  })),
++  plantation: [
++    { x: 99, y: 125 },
++    { x: 267, y: 127 },
++    { x: 72, y: 202 },
++    { x: 291, y: 204 },
++  ],
++};
++const statusLabels = {
++  connecting: "Connecting",
++  reconnecting: "Reconnecting",
++  offline: "Offline",
++  approval: "Approval",
++  input: "Question",
++  action: "Action needed",
++  request: "Guest request",
++  preparing: "Preparing",
++  working: "Working",
++  waiting: "Waiting",
++  failed: "Failed",
++  limited: "Usage limit",
++  ready: "Ready",
++};
++export function describeThread(shell: EnvironmentThreadShell) {
++  const ref = scopeThreadRef(shell.environmentId, shell.id);
++  const state = resolveThreadListStatus(shell);
++  const attention = ["approval", "input", "action", "request", "failed", "limited"].includes(state);
++  const working = state === "working" && shell.runtime?.status === "running";
++  const status =
++    state === "ready" && hasUnseenCompletion(shell)
++      ? "Unread"
++      : state === "working" && shell.runtime?.status === "queued"
++        ? "Queued"
++        : statusLabels[state];
++  const [symbol, c] =
++    state === "failed" || state === "limited"
++      ? ["!", "#ff8a80"]
++      : attention
++        ? ["?", "#ffd166"]
++        : working
++          ? [">", "#77f0be"]
++          : state === "ready"
++            ? [status === "Unread" ? "*" : "+", "#a7dcff"]
++            : ["~", "#dbc5ef"];
++  return {
++    key: scopedThreadKey(ref),
++    ref,
++    title: shell.title || "Untitled thread",
++    createdAt: shell.createdAt,
++    branch: shell.branch,
++    projectKey: scopedProjectKey(scopeProjectRef(shell.environmentId, shell.projectId)),
++    status,
++    attention,
++    working,
++    symbol,
++    c,
++  };
++}
++export type Agent = ReturnType<typeof describeThread>;
++export function roster(shells: readonly EnvironmentThreadShell[]) {
++  return shells
++    .filter((t) => !t.deletedAt && !t.archivedAt)
++    .map(describeThread)
++    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.key.localeCompare(b.key));
++}
++export function position(map: GameMap, i: number): Point {
++  const seat = seats[map][i]!;
++  return map === "office"
++    ? { x: seat.x + 42, y: seat.y + 39 }
++    : { x: seat.x + (seat.x < 180 ? 26 : -26), y: seat.y + 9 };
++}
++export function nearest(map: GameMap, count: number, p: Point, click = false) {
++  let best = Infinity,
++    index = -1;
++  const offset = map === "office" ? (click ? 0 : 10) : click ? -18 : 0;
++  for (let i = 0; i < count; i++) {
++    const seat = seats[map][i]!;
++    const distance = Math.hypot(seat.x - p.x, seat.y + offset - p.y);
++    if (distance < best) {
++      index = i;
++      best = distance;
++    }
++  }
++  return index;
++}
++export function move(map: GameMap, count: number, current: Point, target: Point) {
++  const x = Math.min(348, Math.max(12, target.x)),
++    y = Math.min(221, Math.max(map === "office" ? 49 : 108, target.y));
++  return seats[map]
++    .slice(0, count)
++    .some((s) =>
++      map === "office"
++        ? Math.abs(x - s.x) < 41 && y > s.y - 11 && y < s.y + 30
++        : Math.abs(x - s.x) < 15 && Math.abs(y - s.y) < 11,
++    )
++    ? current
++    : { x, y };
++}
++
++// Use visible, public rows only. No reasoning, tool payloads, or model calls.
++export function latestActivity(items: readonly OrchestrationV2ProjectedTurnItem[]) {
++  for (let i = items.length - 1; i >= 0; i--) {
++    const { item } = items[i]!;
++    switch (item.type) {
++      case "assistant_message":
++        if (item.text.trim()) return item.text.slice(-800);
++        break;
++      case "user_message":
++        return "Last instruction · " + item.text.slice(0, 500);
++      case "user_input_request":
++        return item.questions
++          .map((q) => q.question)
++          .join("\n")
++          .slice(0, 800);
++      case "approval_request":
++        return item.prompt ?? item.reason ?? "Approval requested";
++      case "file_change":
++        return "Edited · " + item.fileName;
++      case "command_execution":
++        return (
++          (item.exitCode === undefined ? "Command" : "Exit " + item.exitCode) +
++          " · " +
++          (item.description || item.input).slice(0, 350)
++        );
++      case "dynamic_tool":
++        return "Tool · " + item.toolName;
++      case "web_search":
++        return "Web search";
++      case "file_search":
++        return "File search · " + (item.pattern ?? "");
++      case "proposed_plan":
++        return item.markdown.slice(0, 650);
++      case "error":
++        return item.failure.message.slice(0, 650);
++    }
++  }
++  return "No recent activity available.";
++}
+diff --git a/apps/web/src/components/workplace/scene.ts b/apps/web/src/components/workplace/scene.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..98902523bebb8cb46b8e28ad6cded2ab8f74161f
+--- /dev/null
++++ b/apps/web/src/components/workplace/scene.ts
+@@ -0,0 +1,577 @@
++import { seats, type Point, type Agent, type GameMap } from "./model";
++const officePalette = [
++  ["#874038", "#ffc18c", "#4395af"],
++  ["#403251", "#c97c56", "#be6587"],
++  ["#df8140", "#ffd0a4", "#7069bb"],
++  ["#543042", "#9f5749", "#de7858"],
++  ["#e9bb61", "#ffc38e", "#498e7a"],
++  ["#483857", "#e29369", "#4584aa"],
++] as const;
++const fieldPalette = [
++  ["#d58645", "#975235", "#487690"],
++  ["#27232c", "#743d31", "#daaa72"],
++  ["#c69251", "#85432e", "#a15b42"],
++  ["#e7c49b", "#a65e3e", "#67716e"],
++] as const;
++export const names = ["Ruth", "Isaac", "Samuel", "Esther"];
++type Figure = Point & { skin: string; hair: string; shirt: string; working: boolean };
++type Worker = Figure & { i: number; c: string; caption: string };
++export type Gag = { bark: boolean; line: string; started: number };
++export function createScene(ctx: CanvasRenderingContext2D, map: GameMap) {
++  const office = map === "office";
++  const ink = office ? "#30233e" : "#27232c",
++    ivory = "#ffebbc",
++    paper = "#fff0c6",
++    gold = "#ffce61",
++    sky = "#8dd9ff";
++  let team: Worker[] = [];
++  let x = 0,
++    y = 0,
++    selected = 0,
++    beat = 0,
++    step = 0,
++    shock = 0,
++    barking = false,
++    reducedMotion = false;
++  function rect(x: number, y: number, w: number, h: number, c: string) {
++    ctx.fillStyle = c;
++    ctx.fillRect(Math.round(x), Math.round(y), w, h);
++  }
++  function box(x: number, y: number, w: number, h: number, c: string, edge = ink) {
++    rect(x, y, w, h, edge);
++    rect(x + 1, y + 1, w - 2, h - 2, c);
++  }
++  function shadow(x: number, y: number, w: number) {
++    rect(x + 2, y, w - 4, 5, "#62446160");
++    rect(x, y + 1, w, 3, "#62446160");
++  }
++  function plant(x: number, y: number) {
++    shadow(x - 8, y - 2, 17);
++    box(x - 5, y - 9, 11, 10, "#c3694d");
++    box(x - 6, y - 10, 13, 4, "#ffad68");
++    rect(x - 3, y - 6, 3, 5, "#eb9456");
++    for (let [dx, h] of [
++      [-8, 17],
++      [7, 19],
++      [-4, 23],
++      [3, 26],
++      [0, 16],
++    ] as const) {
++      rect(x + dx / 2, y - h + 4, 2, h - 13, "#21454a");
++      box(x + dx - 3, y - h, 7, 9, "#327467");
++      rect(x + dx - 2, y - h + 1, 4, 5, "#63b77a");
++      rect(x + dx - 2, y - h + 1, 2, 3, "#b1d87a");
++    }
++  }
++  function room() {
++    rect(0, 0, 360, 224, "#b37363");
++    for (let j = 0; j < 19; j++)
++      for (let i = -1; i < 10; i++) {
++        let a = i * 40 + (j % 2) * 20,
++          b = 40 + j * 10;
++        rect(a, b, 39, 9, ["#df996d", "#eaa674", "#e5a171", "#e49c6e"][(i + 3 * j + 4) % 4]!);
++        rect(a + 2, b + 1, 20, 1, "#f4b77b");
++        rect(a + 23, b + 6, 9, 1, "#bb705a55");
++      }
++    rect(0, 0, 360, 42, "#e9b180");
++    rect(0, 28, 360, 14, "#a66660");
++    for (let a = 0; a < 360; a += 7) rect(a, 28, 1, 14, "#75465a");
++    rect(0, 27, 360, 2, "#774359");
++    rect(0, 40, 360, 3, ink);
++    rect(0, 43, 360, 3, "#975a5b88");
++    for (let a of [22, 136, 250]) {
++      box(a, 1, 88, 32, "#955763");
++      rect(a + 3, 3, 82, 26, "#f69083");
++      for (let k = 0; k < 5; k++)
++        rect(a + 3, 6 + k * 4, 82, 4, ["#ff9d85", "#ffb481", "#ffce87", "#ffdc91", "#ffe19a"][k]!);
++      for (let k = 0; k < 11; k++) {
++        let h = 4 + ((k * 7 + a) % 13),
++          u = a + 3 + 7 * k;
++        rect(u, 30 - h, 8, h, "#ac6680");
++        rect(u + 1, 31 - h, 2, 2, "#ffc683");
++        rect(u + 4, 32 - h, 2, 2, "#f49b82");
++      }
++      for (let k = 0; k < 8; k++)
++        rect(a + 3 + k * 10, 24 + (k % 3) * 2, 11, 6 - (k % 3) * 2, "#724e71");
++      for (let k = 0; k <= 4; k++) rect(a + 2 + k * 20, 2, 3, 29, "#704058");
++      rect(a, 1, 88, 3, "#623e56");
++      rect(a + 2, 4, 84, 2, "#c37361");
++      rect(a + 2, 8, 84, 1, "#cf7a67");
++      box(a - 2, 30, 92, 5, "#ffdb97");
++      rect(a - 1, 35, 90, 2, "#814455");
++      for (let k = 0; k < 4; k++)
++        for (let j = 0; j < 70; j++) rect(a + 5 + k * 20 - j * 0.5, 43 + j, 17, 1, "#ffe48f35");
++    }
++    box(114, 6, 18, 20, "#995154");
++    rect(116, 8, 14, 16, "#ffdf94");
++    rect(118, 10, 10, 7, "#dc6950");
++    rect(119, 18, 8, 2, "#85515b");
++    rect(120, 21, 6, 1, "#85515b");
++    box(231, 8, 14, 14, ink);
++    rect(233, 9, 10, 12, paper);
++    rect(232, 10, 12, 10, paper);
++    rect(237, 11, 1, 5, ink);
++    rect(237, 15, 4, 1, ink);
++    for (let a of [0, 354]) {
++      rect(a, 0, 6, 224, "#653951");
++      rect(a + 1, 0, 3, 224, "#97515b");
++    }
++    for (let a of [8, 338]) {
++      box(a, 107, 14, 26, "#8c7278");
++      for (let j = 0; j < 3; j++) {
++        box(a + 1, 108 + 8 * j, 12, 8, "#c49784");
++        rect(a + 5, 110 + 8 * j, 5, 2, "#704457");
++      }
++      box(a + 3, 103, 10, 5, paper);
++      rect(a + 5, 104, 7, 1, "#e2936c");
++    }
++    plant(16, 60);
++    plant(344, 60);
++    plant(16, 212);
++    plant(344, 212);
++    // Carpet runner
++    box(37, 111, 286, 24, "#985368", "#783f5e");
++    rect(39, 113, 282, 20, "#f2ad6e");
++    rect(40, 114, 280, 18, "#a14f5d");
++    for (let k = 44; k < 318; k += 8) {
++      rect(k, 116, 3, 1, "#d87c64");
++      rect(k, 129, 3, 1, "#d87c64");
++    }
++    for (let k = 46; k < 318; k += 14) {
++      rect(k, 122, 5, 2, "#b45b5a");
++      rect(k + 2, 121, 1, 4, "#ce7460");
++    }
++  }
++  function desk(d: Worker) {
++    const { x, y, c, i } = d,
++      hot = selected === i;
++    shadow(x - 39, y + 13, 82);
++    box(x - 37, y - 14, 74, 30, "#456074");
++    rect(x - 36, y - 13, 72, 3, "#8bb3ad");
++    rect(x - 35, y - 9, 70, 20, "#4d7882");
++    for (let a of [-36, 31]) box(x + a, y + 6, 6, 12, "#714556");
++    box(x - 38, y - 6, 76, 20, "#a05d57");
++    rect(x - 37, y - 5, 74, 14, "#efa76a");
++    rect(x - 37, y - 5, 74, 2, "#ffd28b");
++    rect(x - 37, y + 9, 74, 2, "#ffcf82");
++    box(x - 9, y + 1, 18, 5, "#a7857a");
++    box(x - 12, y - 13, 24, 17, "#ffe0a0");
++    rect(x - 11, y + 1, 22, 2, "#bc856c");
++    box(x - 10, y - 11, 20, 12, "#153445");
++    rect(x - 8, y - 9, 10, 1, c);
++    rect(x - 8, y - 7, 5, 1, c);
++    rect(x - 2, y - 7, 6, 1, "#e38a77");
++    rect(x - 8, y - 5, 8, 1, sky);
++    rect(x - 8, y - 3, 4, 1, c);
++    if (beat % 2 && d.working) rect(x - 3, y - 3, 2, 1, paper);
++    rect(x + 8, y + 1, 2, 1, "#4eb974");
++    box(x - 10, y + 5, 21, 5, paper);
++    for (let k = -8; k < 10; k += 3) rect(x + k, y + 6, 2, 2, "#9c796f");
++    box(x + 16, y + 1, 7, 6, "#fff1bf");
++    rect(x + 17, y + 2, 5, 2, "#733f3b");
++    rect(x + 23, y + 2, 2, 3, ink);
++    for (let k = 0; k < 2; k++) {
++      box(x - 31 + k * 2, y - 3 - k * 2, 12, 10, "#fff1c8");
++      rect(x - 27 + k * 2, y - k * 2, 6, 1, "#a47d7a");
++    }
++    if (i % 2) {
++      box(x + 26, y - 10, 7, 12, "#ec8d73");
++      rect(x + 28, y - 8, 3, 3, paper);
++    } else {
++      box(x + 26, y - 4, 7, 6, "#b8674e");
++      rect(x + 27, y - 9, 5, 6, "#406c57");
++      rect(x + 28, y - 11, 3, 5, "#94bd71");
++    }
++    if (hot)
++      for (let s of [-1, 1]) {
++        rect(x + s * 41 - 1, y - 16, 2, 34, gold);
++        rect(x + (s === 1 ? 35 : -42), y - 17, 8, 2, gold);
++        rect(x + (s === 1 ? 35 : -42), y + 17, 8, 2, gold);
++      }
++    const startled = shock > 0 && hot,
++      lift = startled && !reducedMotion ? (barking ? 2 : 5) : 0,
++      b = y + 17 - lift;
++    shadow(x - 12, y + 22, 25);
++    rect(x - 8, b - 4, 16, 12, ink);
++    rect(x - 7, b - 4, 14, 11, d.shirt);
++    for (let s of [-1, 1]) {
++      let t = b - 8 + (d.working ? (beat + i + (s > 0 ? 1 : 0)) % 2 : 1);
++      box(x + s * 9 - 2, t, 5, 8, d.shirt);
++      rect(x + s * 9 - 1, t + 1, 3, 3, d.skin);
++    }
++    box(x - 7, b - 13, 15, 13, d.skin);
++    rect(x - 8, b - 11, 17, 7, ink);
++    rect(x - 7, b - 12, 15, 8, d.hair);
++    rect(x - 5, b - 14, 11, 3, ink);
++    rect(x - 5, b - 13, 11, 3, d.hair);
++    rect(x - 5, b - 11, 7, 1, "#ffdfa04d");
++    rect(x - 5, b - 6, 11, 4, d.hair);
++    if (i === 1 || i === 4) {
++      box(x - 10, b - 12, 6, 7, d.hair);
++      box(x + 5, b - 12, 6, 7, d.hair);
++    }
++    if (i === 2 || i === 5) {
++      rect(x - 8, b - 9, 2, 6, sky);
++      rect(x + 7, b - 9, 2, 6, sky);
++      rect(x - 6, b - 14, 13, 2, sky);
++    }
++    if (startled) {
++      if (barking) {
++        rect(x - 15, b - 14, 2, 6, sky);
++        rect(x - 18, b - 11, 2, 3, sky);
++      }
++      rect(x - 6, b - 10, 13, 9, d.skin);
++      for (let side of [-1, 1]) {
++        rect(x + side * 3 - 2, b - 9, 4, 4, paper);
++        rect(x + side * 3 - 1, b - 8, 2, 2, ink);
++      }
++      rect(x - 1, b - 4, 3, 3, ink);
++    }
++    box(x - 8, y + 17, 17, 10, "#44405b");
++    rect(x - 7, y + 18, 15, 2, "#77708a");
++    rect(x - 5, y + 27, 11, 1, ink);
++  }
++  function boss() {
++    let a = x,
++      b = y - (step % 2);
++    shadow(a - 10, y - 3, 20);
++    for (let s of [-1, 1]) {
++      box(a + s * 4 - 3, b - 6, 6, 6, "#343350");
++      rect(a + s * 4 - 3, b - 2, 6, 2, ink);
++    }
++    box(a - 8, b - 15, 17, 11, "#3e4266");
++    rect(a - 3, b - 14, 7, 7, paper);
++    rect(a, b - 13, 2, 8, "#e63345");
++    rect(a - 1, b - 12, 4, 2, "#d92b36");
++    for (let s of [-1, 1]) {
++      box(a + s * 9 - 2, b - 13, 5, 8, "#3b3a5c");
++      rect(a + s * 9 - 1, b - 8, 3, 3, "#ffa376");
++    }
++    box(a - 8, b - 26, 17, 13, "#ffb47c");
++    rect(a - 6, b - 28, 13, 3, ink);
++    rect(a - 5, b - 27, 11, 3, "#ffb47c");
++    rect(a - 3, b - 26, 4, 1, paper);
++    for (let s of [-1, 1]) {
++      rect(a + s * 8 - 1, b - 24, 3, 7, ink);
++      rect(a + s * 8, b - 23, 1, 4, "#c9a59e");
++      rect(a + s * 4 - 2, b - 21, 5, 4, ink);
++      rect(a + s * 4 - 1, b - 20, 2, 2, paper);
++      rect(a + s * 3 - 1, b - 16, 4, 2, ink);
++    }
++    rect(a - 1, b - 18, 3, 2, "#f1835c");
++    rect(a - 1, b - 16, 3, 1, ink);
++    rect(a - 3, b - 35, 7, 2, gold);
++    rect(a - 2, b - 33, 5, 1, gold);
++    rect(a - 1, b - 32, 3, 1, gold);
++  }
++  function label(x: number, y: number, msg: string, c: string) {
++    ctx.font = "bold 8px monospace";
++    ctx.textAlign = "center";
++    ctx.textBaseline = "middle";
++    let w = Math.ceil(ctx.measureText(msg).width / 2) + 5;
++    box(x - w, y - 6, w * 2, 12, c);
++    rect(x - 2, y + 6, 5, 1, ink);
++    rect(x - 1, y + 7, 3, 1, ink);
++    ctx.fillStyle = ink;
++    ctx.fillText(msg, x, y + 1);
++  }
++  let seed = 581;
++  function rand(n: number) {
++    seed = (seed * 16807) % 2147483647;
++    return Math.floor((seed / 2147483647) * n);
++  }
++  function blob(a: number, b: number, w: number, h: number, c: string) {
++    for (let j = -h; j <= h; j++) {
++      const dx = Math.round(w * Math.sqrt(1 - (j * j) / (h * h)));
++      rect(a - dx, b + j, dx * 2 + 1, 1, c);
++    }
++  }
++  function line(a: number, b: number, u: number, v: number, w: number, c: string) {
++    const n = Math.max(1, Math.abs(u - a), Math.abs(v - b));
++    for (let j = 0; j <= n; j++) rect(a + ((u - a) * j) / n, b + ((v - b) * j) / n, w, w, c);
++  }
++  function house() {
++    rect(104, 70, 151, 7, "#343332");
++    for (let a of [134, 216]) {
++      box(a, 7, 9, 20, "#854937");
++      rect(a - 1, 7, 11, 3, "#3a3131");
++      rect(a + 1, 10, 2, 11, "#c06e4b");
++    }
++    box(114, 29, 132, 43, "#c2865b");
++    for (let j = 32; j < 69; j += 3) rect(115, j, 130, 1, "#e3aa74");
++    for (let a of [123, 144, 172, 204, 226])
++      for (let b of [34, 53]) {
++        box(a - 2, b - 1, 13, 14, "#d4b07d");
++        box(a, b, 9, 12, "#48404a");
++        rect(a + 1, b + 1, 3, 9, "#ffbf68");
++        rect(a + 5, b + 1, 3, 9, "#ef8840");
++        rect(a, b + 5, 9, 1, ink);
++      }
++    box(172, 51, 16, 19, "#623837");
++    rect(179, 52, 1, 17, ink);
++    rect(182, 59, 1, 2, gold);
++    for (let j = 0; j < 17; j++)
++      rect(125 - j, 13 + j, 110 + 2 * j, 1, j % 4 === 0 ? "#3e333a" : "#51404a");
++    rect(105, 29, 150, 4, ink);
++    for (let b of [31, 48, 68]) {
++      rect(107, b, 146, 4, "#734a3b");
++      rect(107, b, 146, 2, "#f6cb85");
++      if (b === 48) {
++        for (let a = 110; a < 252; a += 4) rect(a, 42, 2, 6, "#f9d398");
++        rect(108, 41, 144, 2, "#edb979");
++      }
++    }
++    for (let a of [112, 135, 158, 196, 219, 242]) {
++      rect(a - 1, 32, 8, 36, "#805444");
++      rect(a, 32, 5, 36, "#dfa971");
++      rect(a, 32, 3, 36, "#ffe3a4");
++      for (let b of [32, 65]) rect(a - 1, b, 8, 3, "#ffdb98");
++    }
++    for (let j = 0; j < 20; j++) {
++      rect(180 - 2 * j, 10 + j, 4 * j + 1, 1, "#402f35");
++      if (j >= 4) rect(186 - 2 * j, 10 + j, 4 * j - 11, 1, "#fbd596");
++      if (j >= 7) rect(192 - 2 * j, 10 + j, 4 * j - 23, 1, "#b9805e");
++    }
++    blob(180, 23, 4, 4, "#ffe1a0");
++    blob(180, 23, 3, 3, "#574042");
++    for (let j = 0; j < 4; j++) {
++      rect(160 - j * 2, 70 + 2 * j, 40 + 4 * j, 2, "#81523c");
++      rect(160 - j * 2, 70 + 2 * j, 40 + 4 * j, 1, "#ffc47c");
++    }
++  }
++  function oak(a: number, b: number) {
++    const bark = "#352c2b";
++    blob(a, b, 33, 5, "#2b30329c");
++    for (let j = 0; j < 5; j++) line(a - 5, b - 11, a - 21 + j * 10, b - 3 + rand(3), 3, bark);
++    line(a - 8, b - 16, a - 4, 34, 12, bark);
++    line(a - 8, b - 14, a - 5, 46, 3, "#734635");
++    for (let i of [-1, 1]) {
++      line(a - 4, 53, a + i * 24, 30, 7, bark);
++      line(a + i * 24, 31, a + i * 53, 26, 4, bark);
++      line(a + i * 24, 28, a + i * 29, 8, 4, bark);
++    }
++    for (let j = 0; j < 35; j++) {
++      let u = a - 56 + rand(112),
++        v = rand(26);
++      blob(u, v, 12 + rand(9), 9 + rand(8), "#233436");
++    }
++    for (let j = 0; j < 37; j++) {
++      let u = a - 49 + rand(98),
++        v = 17 + rand(13);
++      let h = 8 + rand(30);
++      rect(u, v, 1, h, "#3c4640");
++      rect(u + 1, v + 4, 1, Math.floor(h * 0.65), "#726647");
++      if (j % 3 === 0) rect(u + 2, v + 7, 1, h - 6, "#575e46");
++    }
++    for (let j = 0; j < 80; j++) {
++      let u = a - 58 + rand(116),
++        v = rand(26);
++      blob(u, v, 4 + rand(12), 3 + rand(7), ["#313e36", "#344536", "#445039", "#59603a"][rand(4)]!);
++      for (let k = 0; k < 3; k++) rect(u + rand(13) - 6, v - rand(6), rand(4) + 1, 1, "#888044");
++    }
++  }
++  function cotton(a: number, b: number) {
++    rect(a - 4, b, 10, 2, "#533c32");
++    rect(a, b - 7, 1, 8, "#3c372e");
++    for (let i of [-1, 1]) {
++      rect(a + i * 3 - 2, b - 4, 5, 3, "#484531");
++      rect(a + i * 2 - 2, b - 5, 4, 2, "#797337");
++      let u = a + i * 3,
++        v = b - 6 - rand(3);
++      rect(u - 2, v, 4, 3, "#c3956b");
++      rect(u - 1, v - 1, 3, 3, "#ffdfad");
++      rect(u - 2, v, 2, 2, "#fff1ca");
++    }
++  }
++  function field() {
++    seed = 581;
++    for (let i = 0; i < 6; i++)
++      rect(
++        0,
++        10 * i,
++        360,
++        10,
++        ["#916874", "#ce7d64", "#eb9868", "#ffbd74", "#ffd589", "#e99a63"][i]!,
++      );
++    blob(275, 35, 12, 12, "#fff2bd");
++    for (let i = 0; i < 40; i++) rect(rand(360), 18 + rand(28), 8 + rand(20), 1, "#ffe5a97a");
++    for (let i = 0; i < 95; i++) blob(rand(360), 55, 10, 3 + rand(12), "#85514d");
++    rect(0, 56, 360, 14, "#c78058");
++    for (let j = 0; j < 110; j++) rect(rand(360), 56 + rand(14), 1 + rand(13), 1, "#f8b76d");
++    for (let i = 0; i < 80; i++) blob(rand(360), 70, 12, rand(8) + 2, "#4e4935");
++    rect(0, 72, 360, 158, "#898043");
++    for (let i = 0; i < 800; i++)
++      rect(
++        rand(360),
++        71 + rand(154),
++        2 + rand(7),
++        1,
++        ["#706337", "#bd974e", "#605335", "#ae9043"][rand(4)]!,
++      );
++    for (let b = 76; b < 224; b++) {
++      const mid = 180 + Math.round(12 * Math.sin((b - 77) / 25)),
++        w = 18 + Math.floor((b - 76) / 8);
++      rect(mid - w - rand(4), b, 2 * w + rand(6), 1, "#c58a54");
++      if ((b > 109 && b < 146) || (b > 186 && b < 217)) rect(0, b, 360, 1, "#bb804d");
++      if ((b > 113 && b < 140) || (b > 191 && b < 211)) rect(0, b, 360, 1, "#d99e60");
++    }
++    for (let j = 0; j < 450; j++) rect(rand(360), 78 + rand(149), 1 + rand(5), 1, "#74482e46");
++    for (let side of [0, 1])
++      for (let b of [153, 167, 181, 226]) {
++        const a = side ? 215 : 0;
++        rect(a, b - 8, 139, 10, "#724c33");
++        for (let i = 0; i < 12; i++) cotton(a + 6 + i * 11 + rand(3), b - 1 + rand(3));
++      }
++    house();
++    for (let a of [0, 213]) {
++      for (let b of [84, 91]) {
++        rect(a, b, 147, 4, "#4c3230");
++        rect(a, b, 147, 1, "#e8a45d");
++      }
++      for (let j = 0; j < 8; j++) {
++        box(a + 1 + j * 20, 80, 5, 19, "#915836");
++        rect(a + 2 + j * 20, 81, 3, 2, "#e2ae6c");
++      }
++    }
++    oak(28, 106);
++    oak(333, 103);
++    for (let i = 0; i < 2; i++) {
++      const a = i ? 344 : 14;
++      box(a - 9, 112, 18, 18, "#965938");
++      for (let j = 0; j < 4; j++) rect(a - 7 + j * 4, 113, 2, 16, "#c38148");
++      for (let j of [115, 125]) rect(a - 9, j, 18, 2, "#3d3636");
++    }
++    // Carpentry bench and folded cloth.
++    for (let a of [60, 293]) {
++      for (let u of [a, a + 19]) box(u, 118, 4, 12, "#925633");
++      box(a - 3, 113, 29, 8, "#b3744c");
++      rect(a - 2, 114, 27, 2, "#f2b566");
++    }
++    for (let j = 0; j < 3; j++)
++      box(62 + j, 111 - 3 * j, 15, 5, ["#977389", "#f3daad", "#677e87"][j]!);
++    line(297, 115, 310, 111, 2, ink);
++    rect(307, 109, 3, 6, "#716155");
++    for (let a of [45, 313]) {
++      box(a - 7, 193, 15, 10, "#ba8040");
++      for (let j = 0; j < 6; j++) blob(a - 5 + rand(11), 191 + rand(4), 2, 2, ivory);
++      for (let j = 0; j < 2; j++) rect(a - 6, 196 + j * 3, 13, 1, "#70412b");
++    }
++  }
++  function person(d: Figure, owner = false) {
++    const a = d.x,
++      b = d.y - (owner ? step % 2 : 0),
++      skin = d.skin;
++    blob(a, d.y - 1, 11, 2, "#382c2e88");
++    for (let s of [-1, 1]) {
++      box(a + 3 * s - 2, b - 9, 5, 9, "#4a4446");
++      rect(a + 3 * s - 2, b - 2, 5, 2, ink);
++      const reach = !owner && d.working && beat % 2 === 0 ? 2 : 0;
++      box(a + s * 7 - 2, b - 15 - reach, 5, 10, d.shirt);
++      rect(a + s * 7 - 1, b - 9 - reach, 3, 3, skin);
++    }
++    box(a - 6, b - 16, 13, 11, d.shirt);
++    if (d === team[0] || d === team[3]) {
++      for (let i = 0; i < 9; i++)
++        rect(
++          a - 5 - Math.floor(i / 2),
++          b - 11 + i,
++          11 + 2 * Math.floor(i / 2),
++          1,
++          i === 8 ? ink : d.shirt,
++        );
++      rect(a - 4, b - 10, 9, 7, "#e4bc8d");
++    } else if (owner) {
++      rect(a - 2, b - 16, 5, 9, "#895345");
++      rect(a - 1, b - 15, 3, 3, ink);
++      rect(a - 5, b - 13, 2, 4, ivory);
++    } else rect(a - 5, b - 8, 11, 2, "#523938");
++    box(a - 6, b - 26, 13, 12, skin);
++    rect(a - 5, b - 23, 10, 2, "#40253650");
++    for (let s of [-1, 1]) rect(a + s * 3, b - 20, 1, 2, ink);
++    rect(a - 1, b - 16, 3, 1, "#562e2b");
++    box(a - 6, b - 28, 13, 6, d.hair);
++    if (owner || d === team[2]) {
++      box(a - 7, b - 31, 15, 7, d.hair);
++      rect(a - 6, b - 26, 13, 2, "#794630");
++      box(a - 11, b - 25, 23, 4, d.hair);
++      rect(a - 9, b - 24, 17, 1, ivory);
++    } else if (d === team[1]) {
++      rect(a - 5, b - 29, 10, 3, ink);
++      rect(a - 7, b - 25, 2, 6, ink);
++      rect(a + 5, b - 25, 2, 6, ink);
++    } else {
++      box(a - 3, b - 31, 8, 5, d.hair);
++      rect(a - 5, b - 25, 10, 1, ivory);
++    }
++    if (owner) {
++      rect(a - 4, b - 39, 9, 2, gold);
++      rect(a - 2, b - 37, 5, 2, gold);
++      rect(a, b - 35, 1, 1, gold);
++    }
++  }
++  // Bake static scenery once, then paint only the people and workstations on each tick.
++  if (office) room();
++  else field();
++  const background = ctx.getImageData(0, 0, 360, 224);
++  return (
++    agents: readonly Agent[],
++    index: number,
++    player: Point,
++    walkStep: number,
++    tick: number,
++    gag: Gag | null,
++    reduce: boolean,
++  ) => {
++    selected = index;
++    x = player.x;
++    y = player.y;
++    step = walkStep;
++    beat = tick;
++    reducedMotion = reduce;
++    shock = gag ? Math.max(0, 12 - Math.floor((performance.now() - gag.started) / 90)) : 0;
++    barking = !!gag?.bark;
++    team = agents.map((agent, i) => {
++      const [hair, skin, shirt] = (office ? officePalette : fieldPalette)[i]!;
++      const name = office ? agent.title : names[i]!;
++      const chars = Array.from(name);
++      const caption =
++        agent.symbol + " " + (chars.length > 14 ? chars.slice(0, 13).join("") + "…" : name);
++      return {
++        ...seats[map][i]!,
++        i,
++        hair,
++        skin,
++        shirt,
++        working: agent.working,
++        c: agent.c,
++        caption,
++      };
++    });
++    ctx.save();
++    ctx.putImageData(background, 0, 0);
++    if (office) {
++      if (!reduce && !barking && shock > 8) ctx.translate(shock % 2 ? 2 : -2, 0);
++      let drawn = false;
++      for (const d of team) {
++        if (!drawn && y < d.y + 8) {
++          boss();
++          drawn = true;
++        }
++        desk(d);
++      }
++      if (!drawn) boss();
++    } else {
++      const target = team[index];
++      if (target) {
++        blob(target.x, target.y, 15, 4, gold);
++        blob(target.x, target.y, 13, 3, "#a86d48");
++      }
++      const owner = { x, y, skin: "#e9ae7f", hair: "#ecc380", shirt: "#f5d6a1", working: false };
++      for (const d of [...team, owner].sort((a, b) => a.y - b.y)) person(d, d === owner);
++    }
++    for (const d of team) label(d.x, d.y - (office ? 24 : 41), d.caption, d.c);
++    if (office && shock > 0 && gag)
++      label(Math.max(54, Math.min(306, x)), Math.max(9, y - 44), gag.line, paper);
++    ctx.restore();
++  };
++}
+diff --git a/apps/web/src/components/workplace/workplace.css b/apps/web/src/components/workplace/workplace.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..7eee6263e1986f44a380efe7863df4711d53a686
+--- /dev/null
++++ b/apps/web/src/components/workplace/workplace.css
+@@ -0,0 +1,211 @@
++.thread-map {
++  --map-gold: #ffd675;
++  width: min(100%, 1110px, max(650px, calc((100dvh - 265px) * 1.61)));
++  margin: 0 auto;
++  padding: 12px clamp(12px, 2vw, 24px) 28px;
++  font-size: 13px;
++  display: grid;
++  grid-template-columns: minmax(0, 1fr);
++  gap: 12px;
++}
++.thread-map :is(button, select),
++.tm-inspection :is(a, button) {
++  font: inherit;
++  font-weight: 550;
++  padding: 7px 11px;
++  border: 1px solid var(--border);
++  border-radius: 7px;
++  background-color: var(--secondary);
++  color: var(--secondary-foreground);
++  cursor: pointer;
++}
++.thread-map button:disabled,
++.thread-map select:disabled {
++  opacity: 0.5;
++  cursor: default;
++}
++.thread-map :is(button, select):enabled:hover,
++.tm-inspection a:hover {
++  border-color: currentColor;
++}
++.thread-map :is(select, button, a, canvas):focus-visible {
++  outline: 2px solid var(--ring);
++  outline-offset: 2px;
++}
++.thread-map .tm-primary {
++  background: var(--map-gold);
++  color: #382639;
++  border-color: #b27a41;
++}
++.thread-map p {
++  color: var(--muted-foreground);
++  font-size: 12px;
++  overflow-wrap: anywhere;
++}
++.thread-map h1 {
++  font-size: clamp(18px, 2.2vw, 26px);
++  line-height: 1.28;
++  font-weight: 660;
++  letter-spacing: -0.035em;
++}
++.thread-map[data-map="plantation"] h1 {
++  font-family: Georgia, serif;
++}
++.tm-heading,
++.tm-toolbar,
++.tm-controls,
++.tm-pages,
++.tm-inspection > div {
++  display: flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++.tm-heading,
++.tm-inspection > div {
++  justify-content: space-between;
++}
++.tm-heading select {
++  margin-left: 6px;
++}
++.tm-toolbar select {
++  min-width: 130px;
++  width: 0;
++  flex: 1;
++  text-overflow: ellipsis;
++}
++.tm-toolbar select + select {
++  flex: 1.5;
++}
++.tm-controls > div {
++  flex: 1;
++  min-width: 180px;
++}
++.tm-controls strong,
++.tm-controls p {
++  display: block;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++.tm-controls strong {
++  font-size: 15px;
++}
++.tm-pages {
++  justify-content: center;
++  gap: 16px;
++  font-size: 12px;
++}
++.tm-stage canvas {
++  display: block;
++  width: 100%;
++  height: auto;
++  image-rendering: pixelated;
++  cursor: crosshair;
++  border-radius: 10px;
++}
++.tm-inspection {
++  background: #f5d5a6;
++  color: #39273f;
++  border: 3px solid #39273f;
++  box-shadow:
++    inset 0 -5px #cb946f,
++    0 4px #39273f,
++    0 20px 44px #17102866;
++  border-radius: 14px;
++  padding: 16px 18px 20px;
++  width: min(640px, 92vw);
++  max-height: 85dvh;
++  margin: auto;
++  overflow: auto;
++  font: 14px/1.5 var(--font-mono, monospace);
++}
++.tm-inspection::backdrop {
++  background: #201730ab;
++}
++.tm-inspection > div strong {
++  flex: 1;
++  overflow-wrap: anywhere;
++  font-size: 16px;
++}
++.tm-inspection p {
++  color: inherit;
++  font: 12px/1.5 var(--font-mono, monospace);
++  margin-block: 8px;
++}
++.tm-inspection button {
++  background: #fff1cc;
++  color: #39273f;
++  border-color: #98695b;
++}
++.tm-inspection a {
++  display: block;
++  width: fit-content;
++  margin-left: auto;
++  text-decoration: none;
++  background: #39273f;
++  color: #fff1cc;
++  border-color: #39273f;
++}
++.tm-inspection section {
++  margin: 12px 0;
++  padding: 14px;
++  color: #95ffd4;
++  background: #152d39;
++  border: 4px solid #75505a;
++  border-radius: 9px;
++}
++.tm-inspection section strong {
++  color: #ffdc86;
++  font-size: 12px;
++  text-transform: uppercase;
++  letter-spacing: 0.05em;
++}
++.tm-inspection pre {
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++  margin-top: 8px;
++  user-select: text;
++  max-height: 38dvh;
++  overflow: auto;
++}
++.tm-inspection[data-map="plantation"] {
++  background: #e6b883;
++  border-color: #593125;
++  box-shadow:
++    inset 0 -5px #be8356,
++    0 4px #583523;
++}
++.tm-inspection[data-map="plantation"] section {
++  background: #ffebc4;
++  color: #463221;
++  border-color: #7e4d2e;
++  font-family: Georgia, serif;
++}
++.tm-inspection[data-map="plantation"] section strong {
++  color: #793416;
++}
++@media (prefers-reduced-motion: no-preference) {
++  .tm-inspection[open] {
++    animation: tm-zoom 0.22s ease-out;
++  }
++  @keyframes tm-zoom {
++    from {
++      opacity: 0;
++      transform: scale(0.13);
++    }
++    to {
++      opacity: 1;
++      transform: scale(1);
++    }
++  }
++}
++@media (max-width: 700px) {
++  .tm-controls > div {
++    flex-basis: 100%;
++  }
++  .thread-map :is(button, select) {
++    font-size: 12px;
++    padding: 6px 8px;
++  }
++}
+diff --git a/apps/web/src/routeTree.gen.ts b/apps/web/src/routeTree.gen.ts
+index b4dea8ca0791cf586dcf3d59e5f4b4a269692303..d19f2a0499a91587628c334118dcabb5bfc9fa95 100644
+--- a/apps/web/src/routeTree.gen.ts
++++ b/apps/web/src/routeTree.gen.ts
+@@ -19,6 +19,7 @@ import { Route as ApproveAgentRouteImport } from './routes/approve-agent'
+ import { Route as ChatRouteImport } from './routes/_chat'
+ import { Route as ChatIndexRouteImport } from './routes/_chat.index'
+ import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
++import { Route as ChatWorkplaceRouteImport } from './routes/_chat.workplace'
+ import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
+ import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
+ import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
+@@ -107,6 +108,11 @@ const ProjectsProjectKeyRoute = ProjectsProjectKeyRouteImport.update({
+   path: '/projects/$projectKey',
+   getParentRoute: () => rootRouteImport,
+ } as any)
++const ChatWorkplaceRoute = ChatWorkplaceRouteImport.update({
++  id: '/workplace',
++  path: '/workplace',
++  getParentRoute: () => ChatRoute,
++} as any)
+ const ChatWorkflowsRoute = ChatWorkflowsRouteImport.update({
+   id: '/workflows',
+   path: '/workflows',
+@@ -322,6 +328,7 @@ export interface FileRoutesByFullPath {
+   '/settings': typeof ChatSettingsRouteWithChildren
+   '/usage': typeof ChatUsageRoute
+   '/workflows': typeof ChatWorkflowsRoute
++  '/workplace': typeof ChatWorkplaceRoute
+   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
+   '/draft/$draftId': typeof ChatDraftDraftIdRoute
+@@ -370,6 +377,7 @@ export interface FileRoutesByTo {
+   '/settings': typeof ChatSettingsRouteWithChildren
+   '/usage': typeof ChatUsageRoute
+   '/workflows': typeof ChatWorkflowsRoute
++  '/workplace': typeof ChatWorkplaceRoute
+   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+   '/': typeof ChatIndexRoute
+   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
+@@ -421,6 +429,7 @@ export interface FileRoutesById {
+   '/_chat/settings': typeof ChatSettingsRouteWithChildren
+   '/_chat/usage': typeof ChatUsageRoute
+   '/_chat/workflows': typeof ChatWorkflowsRoute
++  '/_chat/workplace': typeof ChatWorkplaceRoute
+   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+   '/_chat/': typeof ChatIndexRoute
+   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
+@@ -473,6 +482,7 @@ export interface FileRouteTypes {
+     | '/settings'
+     | '/usage'
+     | '/workflows'
++    | '/workplace'
+     | '/projects/$projectKey'
+     | '/$environmentId/$threadId'
+     | '/draft/$draftId'
+@@ -521,6 +531,7 @@ export interface FileRouteTypes {
+     | '/settings'
+     | '/usage'
+     | '/workflows'
++    | '/workplace'
+     | '/projects/$projectKey'
+     | '/'
+     | '/$environmentId/$threadId'
+@@ -571,6 +582,7 @@ export interface FileRouteTypes {
+     | '/_chat/settings'
+     | '/_chat/usage'
+     | '/_chat/workflows'
++    | '/_chat/workplace'
+     | '/projects/$projectKey'
+     | '/_chat/'
+     | '/_chat/$environmentId/$threadId'
+@@ -692,6 +704,13 @@ declare module '@tanstack/react-router' {
+       preLoaderRoute: typeof ProjectsProjectKeyRouteImport
+       parentRoute: typeof rootRouteImport
+     }
++    '/_chat/workplace': {
++      id: '/_chat/workplace'
++      path: '/workplace'
++      fullPath: '/workplace'
++      preLoaderRoute: typeof ChatWorkplaceRouteImport
++      parentRoute: typeof ChatRoute
++    }
+     '/_chat/workflows': {
+       id: '/_chat/workflows'
+       path: '/workflows'
+@@ -1034,6 +1053,7 @@ interface ChatRouteChildren {
+   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
+   ChatUsageRoute: typeof ChatUsageRoute
+   ChatWorkflowsRoute: typeof ChatWorkflowsRoute
++  ChatWorkplaceRoute: typeof ChatWorkplaceRoute
+   ChatIndexRoute: typeof ChatIndexRoute
+   ChatEnvironmentIdThreadIdRoute: typeof ChatEnvironmentIdThreadIdRoute
+   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
+@@ -1047,6 +1067,7 @@ const ChatRouteChildren: ChatRouteChildren = {
+   ChatSettingsRoute: ChatSettingsRouteWithChildren,
+   ChatUsageRoute: ChatUsageRoute,
+   ChatWorkflowsRoute: ChatWorkflowsRoute,
++  ChatWorkplaceRoute: ChatWorkplaceRoute,
+   ChatIndexRoute: ChatIndexRoute,
+   ChatEnvironmentIdThreadIdRoute: ChatEnvironmentIdThreadIdRoute,
+   ChatDraftDraftIdRoute: ChatDraftDraftIdRoute,
+diff --git a/apps/web/src/routes/_chat.workplace.tsx b/apps/web/src/routes/_chat.workplace.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..d20948e282af119a2c1a99dddb8dfa610401f353
+--- /dev/null
++++ b/apps/web/src/routes/_chat.workplace.tsx
+@@ -0,0 +1,4 @@
++import { createFileRoute } from "@tanstack/react-router";
++import { Workplace } from "../components/workplace/Workplace";
++
++export const Route = createFileRoute("/_chat/workplace")({ component: Workplace });

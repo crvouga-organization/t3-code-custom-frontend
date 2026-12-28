@@ -1,31 +1,53 @@
-# Custom frontend kit
+# Thread maps for T3 Code
 
-Unofficial project based on [T3 Code](https://github.com/pingdotgg/t3code). Unaffiliated with T3 Tools, Inc. The initial pin matches desktop v0.1.12-nightly.20261125.5230 and preserves its appearance for local testing.
+Unofficial project based on [T3 Code](https://github.com/pingdotgg/t3code). Unaffiliated with T3 Tools, Inc. This kit targets `v0.1.19-nightly.20261228.6911`.
+
+## Play
+
+Open **Thread maps** with the gamepad in the sidebar footer, next to Settings.
+The **Map** selector switches between Office (six desks per room) and Plantation
+(four people per area). It remembers your choice locally. Switching maps keeps
+the selected thread and uses the same T3 conversations, drafts and permissions.
+
+- Click a character or focus the map and walk with WASD or the arrow keys. N cycles through threads.
+- E zooms in on a monitor or ledger. Choose **Open full thread** to reply, review diffs or handle approvals. Go back to return to the same inspection and press Esc to step away.
+- Use the project filter or thread directory to jump directly to a thread. **Needs you** cycles through requests and failures. **New thread** opens T3's composer for the selected project.
+- In the office, Space slams a desk and B barks an order. Both effects stay local. The plantation map uses a fictional historical setting and omits those actions.
+- The maps use the currently loaded visible thread summaries. Archived and deleted threads stay off the map. Older conversations that T3 has unloaded may require opening them in the sidebar first.
+
+The [office](docs/office.html) and [plantation](docs/plantation.html) sketches run offline with sample conversations. See the [design notes](docs/office-plan.md) for the original plan.
 
 ## Build and install
 
-Use Bash, Git, zip, unzip, Node 26.13.1 and pnpm 12.14.0
-(`npm install -g pnpm@12.14.0`). Run `./frontend build` from this repository.
+Use Bash, Git, zip, unzip, Node 26.15.1 and pnpm 12.26.0
+(`npm install -g pnpm@12.26.0`). Run `./frontend build` from this repository.
 It fetches the commit in `upstream.sha`, applies patches in filename order,
 installs from the frozen upstream lockfile and builds the web app.
 The ignored checkout is in `upstream/`. The verified archive is
 `dist/frontend.zip`, with index.html and license notices at its root.
 Builds use pinned source and dependencies. ZIP timestamps can differ.
 
-On a desktop supporting custom frontends, choose **View → Use Custom Frontend**
-and select the ZIP. If the picker asks for a directory, extract the ZIP
-and choose the folder containing index.html. Reload if needed. Only install
-trusted builds. The frontend runs with access to your desktop session.
-The matching nightly source has no obvious entry for this command.
-If absent, use a desktop that supports it and check compatibility before sharing.
-Opening index.html directly bypasses the desktop services it needs.
+In the desktop app, choose **View → Use Custom Frontend…** and enter the
+absolute path to `upstream/apps/web/dist`. On a different machine, extract
+`dist/frontend.zip` there and choose the folder containing `index.html`.
+Only use trusted builds because the frontend has access to your session.
+Choose **View → Restore Bundled Frontend** to switch back.
+
+## Test
+
+After building, run the map tests from the pinned checkout with Chromium installed for Playwright.
+
+```sh
+cd upstream
+pnpm exec vp test run apps/web/src/components/workplace
+```
 
 ## Customize
 
 1. Run `./frontend prepare` or build once. Edit files under `upstream/apps/web/`.
 2. Run `./frontend build` to try local changes. Review `git -C upstream diff`
    and `git -C upstream ls-files --others --exclude-standard apps/web`.
-3. Run `./frontend save 0001-colors`. This captures all unstaged web edits
+3. Run `./frontend save 0002-colors`. This captures all unstaged web edits
    including new nonignored files. Use increasing four-digit prefixes.
    The helper owns the upstream Git index. Leave staging and commits there to it.
 4. Inspect the patch for unintended files or private data, then run
@@ -48,7 +70,7 @@ here and in CI as needed, then commit the pin and patches together.
 
 The unmodified baseline retains upstream branding. Before distributing a build,
 replace protected branding, clearly identify the build as unofficial and review
-[upstream branding requirements](https://github.com/pingdotgg/t3code/blob/ca81b7b97a1c4b91e5ac25768d0f6629f37732fd/TRADEMARK.md).
+[upstream branding requirements](https://github.com/pingdotgg/t3code/blob/1be7e267b44342544bbde1aceb999282330f6e98/TRADEMARK.md).
 Keep LICENSE, TRADEMARK.md, NOTICE.txt and third-party-licenses.json in the ZIP.
 Review any added dependencies and assets for additional notices.
 
