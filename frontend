@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")"
+root=$PWD
+sha=$(cat upstream.sha)
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
+if [[ ! -e upstream ]]; then git init -q upstream; fi
+[[ -d upstream/.git ]]
+cd upstream
+state=.git/frontend-state
+fingerprint() {
+  { echo "$sha"; for f in "$root"/patches/*.patch; do
+      if [[ -f $f ]]; then git hash-object "$f"; fi
+    done; git write-tree; } | git hash-object --stdin
+}
+prepare() {
+  if [[ -f $state && $(git rev-parse HEAD) == "$sha" && $(cat "$state") == "$(fingerprint)" ]]; then return; fi
+  if [[ -n $(git status --porcelain) ]]; then
+    echo 'Checkout changed. Preserve edits and move upstream aside before rebuilding.' >&2
+    exit 1
+  fi
+  git cat-file -e "$sha^{commit}" 2>/dev/null ||
+    git fetch --depth=1 https://github.com/pingdotgg/t3code.git "$sha"
+  git checkout -q --detach "$sha"
+  for f in "$root"/patches/*.patch; do
+    if [[ -f $f ]]; then git apply --index "$f"; fi
+  done
+  fingerprint > "$state"
+}
+package() {
+  mkdir -p "$root/dist"
+  archive="$root/dist/frontend.zip"
+  (cd apps/web/dist
+   for f in index.html third-party-licenses.json; do test -s "$f"; done
+   cp "$root/upstream/"{LICENSE,TRADEMARK.md} .
+   echo "Unofficial frontend based on https://github.com/pingdotgg/t3code/commit/$sha. Unaffiliated with T3 Tools, Inc." > NOTICE.txt
+   rm -f "$archive"
+   zip -q -X -r "$archive" .
+   unzip -tq "$archive"
+   unzip -p "$archive" index.html | cmp - index.html)
+}
+case ${1:-build} in
+  prepare) prepare ;;
+  save)
+    [[ ${2:-} =~ ^[0-9]{4}-[a-z0-9-]+$ ]] || { echo 'Use ./frontend save 0001-name'; exit 1; }
+    file="$root/patches/$2.patch"
+    for f in "$root"/patches/*.patch; do
+      if [[ -f $f && ! $f < $file ]]; then echo 'Choose a later patch number'; exit 1; fi
+    done
+    prepare
+    git add -N -- apps/web
+    git diff --quiet -- apps/web && { echo 'No UI changes'; exit 1; }
+    git diff --binary --full-index -- apps/web > "$file"
+    git add -A -- apps/web
+    fingerprint > "$state"
+    ;;
+  build)
+    prepare
+    pnpm --filter '@t3tools/web...' install --frozen-lockfile
+    pnpm --filter @t3tools/web build
+    package ;;
+  *) echo 'Usage: ./frontend [prepare|save 0001-name|build]'; exit 1 ;;
+esac

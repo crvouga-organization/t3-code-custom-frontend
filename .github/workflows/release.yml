@@ -1,0 +1,24 @@
+name: Draft frontend release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.13.1'
+      - run: npm install --global pnpm@12.14.0
+      - run: ./frontend build
+      - name: Attach ZIP for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/frontend.zip --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes "Unofficial frontend based on pingdotgg/t3code at $(cat upstream.sha). Unaffiliated with T3 Tools, Inc."
