@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>The Plantation Ledger · Fictional setting</title>
+  <style>
+    .intro {
+      font-size: 13px;
+      line-height: 1.4;
+      margin: 0 0 12px;
+      color: var(--muted-foreground, inherit);
+    }
+    main > header strong {
+      font:
+        bold 21px Georgia,
+        serif;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: var(--foreground, inherit);
+      font: 14px var(--font-sans, system-ui);
+      color-scheme: light dark;
+    }
+    main {
+      max-width: 1000px;
+      margin: auto;
+    }
+    header,
+    footer,
+    .actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    header {
+      justify-content: space-between;
+      margin: 0 0 10px;
+    }
+    strong {
+      font-size: 16px;
+      letter-spacing: -0.4px;
+    }
+    small,
+    footer {
+      font-size: 12px;
+      color: var(--muted-foreground, inherit);
+    }
+    .scene {
+      position: relative;
+      isolation: isolate;
+    }
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      image-rendering: pixelated;
+      cursor: crosshair;
+      border-radius: var(--radius, 8px);
+    }
+    button {
+      color: inherit;
+      font: inherit;
+      font-weight: 600;
+      border: 1px solid var(--border, #9998);
+      border-radius: 6px;
+      background: var(--secondary, transparent);
+      cursor: pointer;
+      padding: 7px 11px;
+    }
+    button:hover {
+      filter: brightness(1.17);
+      border-color: currentColor;
+    }
+    .actions {
+      margin-top: 10px;
+      font-size: 13px;
+    }
+    #focus {
+      flex: 1;
+      min-width: 125px;
+      line-height: 1.4;
+    }
+    #focus b,
+    #focus small {
+      display: block;
+    }
+    footer {
+      margin-top: 10px;
+      gap: 6px 15px;
+    }
+    kbd {
+      font: 600 11px var(--font-mono, monospace);
+      letter-spacing: 1px;
+    }
+    #inspect {
+      background: #f4c574;
+      color: #412d24;
+      border-color: #c78b53;
+    }
+    #ledger {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #231935a8;
+      border-radius: var(--radius, 8px);
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #thread {
+      max-height: max(320px, 65vw);
+      overflow: auto;
+      min-height: 320px;
+      line-height: 1.45;
+      padding: 16px;
+      background: var(--card, #182331);
+      color: var(--card-foreground, #eee);
+      border-radius: var(--radius, 8px);
+    }
+    #thread p {
+      margin: 4px 0 16px;
+      white-space: pre-wrap;
+    }
+    #thread textarea {
+      display: block;
+      width: 100%;
+      margin: 6px 0;
+      padding: 10px;
+      border: 1px solid var(--border, #888);
+      border-radius: 6px;
+      background: var(--background, #242433);
+      color: var(--foreground, #eee);
+      font: inherit;
+    }
+    #open {
+      display: block;
+      margin: 8px 0 0 auto;
+      background: #412d24;
+      color: #fff1cc;
+    }
+    #activity {
+      white-space: pre-wrap;
+    }
+    @media (max-width: 550px) {
+      #focus {
+        flex-basis: 100%;
+      }
+      .actions {
+        gap: 5px;
+      }
+      .actions button {
+        padding: 6px 5px;
+      }
+    }
+
+    article {
+      width: 82%;
+      background: #ad7547;
+      color: #412d24;
+      border: 3px solid #412d24;
+      box-shadow:
+        inset 0 -5px #76492d,
+        0 4px #412d24;
+      border-radius: 12px;
+      padding: 10px 14px 16px;
+      font: clamp(11px, 2vw, 15px)/1.5 monospace;
+    }
+    article header {
+      color: #fff1cc;
+      margin: 0 0 6px;
+      font-weight: 700;
+    }
+    article button {
+      color: #412d24;
+      background: #fff1cc;
+      border-color: #895e62;
+      padding: 4px 8px;
+    }
+    .screen {
+      background: repeating-linear-gradient(
+        0deg,
+        #f7e2b8,
+        #f7e2b8 20px,
+        #e7c99b 21px
+      );
+      color: #432c23;
+      border: 4px solid #70432d;
+      box-shadow: inset 0 0 0 2px #deb581;
+      border-radius: 8px;
+      padding: 12px;
+    }
+    #event {
+      color: #883e25;
+      display: block;
+      margin-bottom: 5px;
+    }
+    @media (max-width: 500px) {
+      header {
+        gap: 3px;
+      }
+      strong {
+        font-size: 14px;
+      }
+      article {
+        width: 96%;
+        padding: 5px 8px 10px;
+      }
+      .screen {
+        padding: 7px;
+      }
+      .actions {
+        font-size: 12px;
+      }
+      button {
+        padding: 7px;
+      }
+      footer {
+        gap: 4px 9px;
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      article {
+        animation: lean-in 0.22s ease-out;
+        transform-origin: var(--from);
+      }
+      @keyframes lean-in {
+        from {
+          transform: scale(0.12);
+          opacity: 0.3;
+        }
+        to {
+          transform: scale(1);
+          opacity: 1;
+        }
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <strong>The Plantation Ledger</strong
+      ><small>Lower Mississippi · 1858</small>
+    </header>
+    <p class="intro">
+      You play the plantation owner. Four enslaved people on this fictional
+      estate represent four sample threads.
+    </p>
+    <div class="scene">
+      <canvas
+        width="360"
+        height="224"
+        tabindex="0"
+        aria-label="Plantation grounds. Move with WASD or arrow keys. Select the next person with N. Inspect with E."
+      ></canvas>
+      <div id="ledger" hidden>
+        <article role="dialog" aria-labelledby="title">
+          <header>
+            <span id="title"></span><button id="close">Back ↩</button>
+          </header>
+          <div class="screen">
+            <span id="event"></span><span id="activity"></span>
+          </div>
+          <button id="open">Open full thread →</button>
+        </article>
+      </div>
+    </div>
+    <section id="thread" hidden aria-labelledby="threadTitle">
+      <header>
+        <strong id="threadTitle"></strong><button id="return">← Ledger</button>
+      </header>
+      <small>You</small>
+      <p id="request"></p>
+      <small>Agent</small>
+      <p id="progress"></p>
+      <small id="latest"></small>
+      <p id="detail"></p>
+      <label for="draft">Your instructions</label>
+      <textarea
+        rows="2"
+        id="draft"
+        placeholder="Type a sample reply…"
+      ></textarea>
+      <small>Demo only · Drafts stay here until reload. Nothing is sent.</small>
+    </section>
+    <div class="actions">
+      <div id="focus" aria-live="polite"></div>
+      <button id="next">Next person</button
+      ><button id="inspect">View ledger</button>
+    </div>
+    <footer>
+      <span><kbd>WASD</kbd> Walk</span><span><kbd>E</kbd> Ledger</span
+      ><span><kbd>Esc</kbd> Back</span><span>Click a person to visit</span>
+    </footer>
+  </main>
+  <script>
+    const $ = (s) => document.querySelector(s),
+      canvas = $("canvas"),
+      ctx = canvas.getContext("2d");
+    const ink = "#27232c",
+      ivory = "#ffebbc",
+      gold = "#ffc56c";
+    const team = [
+      {
+        name: "Ruth",
+        job: "Seamstress",
+        x: 99,
+        y: 125,
+        skin: "#975235",
+        shirt: "#487690",
+        hair: "#d58645",
+        title: "Search UI",
+        status: "Question",
+        c: gold,
+        event: "INPUT REQUESTED",
+        activity:
+          "Should search include archived threads?\nI can put them behind a filter.",
+        request: "Add search to the thread list.",
+        progress: "Title matching works. One question remains about the scope.",
+      },
+      {
+        name: "Isaac",
+        job: "Carpenter",
+        x: 267,
+        y: 127,
+        skin: "#743d31",
+        shirt: "#daaa72",
+        hair: ink,
+        title: "Build tests",
+        status: "Failed",
+        c: "#f39579",
+        event: "TEST  pnpm test",
+        activity:
+          "41 passed · 1 failed\nExpected “Ready”, received “Starting”.",
+        request: "Run the tests after the startup change.",
+        progress: "One test failed. The others passed on the first run.",
+      },
+      {
+        name: "Samuel",
+        job: "Field hand",
+        x: 72,
+        y: 202,
+        skin: "#85432e",
+        shirt: "#a15b42",
+        hair: "#c69251",
+        title: "API client",
+        status: "Working",
+        c: "#9bcca9",
+        event: "RUN  pnpm typecheck",
+        activity:
+          "Checking the generated client types.\nWaiting for the command to finish.",
+        request: "Update the API client to the latest schema.",
+        progress: "I regenerated the client and started a type check.",
+      },
+      {
+        name: "Esther",
+        job: "Field hand",
+        x: 291,
+        y: 204,
+        skin: "#a65e3e",
+        shirt: "#67716e",
+        hair: "#e7c49b",
+        title: "Docs",
+        status: "Ready",
+        c: "#bcd6df",
+        event: "LAST REPLY",
+        activity: "Added setup examples to README.md.\nReady for review.",
+        request: "Document local setup for both package managers.",
+        progress: "I checked the setup scripts against the examples.",
+      },
+    ];
+    let selected = 0,
+      x = 170,
+      y = 152,
+      step = 0,
+      beat = 0;
+    const drafts = team.map(() => "");
+    const reducedMotion = matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    let seed = 581;
+    function rand(n) {
+      seed = (seed * 16807) % 2147483647;
+      return Math.floor((seed / 2147483647) * n);
+    }
+    function rect(a, b, w, h, c) {
+      ctx.fillStyle = c;
+      ctx.fillRect(Math.round(a), Math.round(b), w, h);
+    }
+    function box(a, b, w, h, c, edge = ink) {
+      rect(a, b, w, h, edge);
+      rect(a + 1, b + 1, w - 2, h - 2, c);
+    }
+    function blob(a, b, w, h, c) {
+      for (let j = -h; j <= h; j++) {
+        const dx = Math.round(w * Math.sqrt(1 - (j * j) / (h * h)));
+        rect(a - dx, b + j, dx * 2 + 1, 1, c);
+      }
+    }
+    function line(a, b, u, v, w, c) {
+      const n = Math.max(1, Math.abs(u - a), Math.abs(v - b));
+      for (let j = 0; j <= n; j++)
+        rect(a + ((u - a) * j) / n, b + ((v - b) * j) / n, w, w, c);
+    }
+    function house() {
+      rect(104, 70, 151, 7, "#343332");
+      for (let a of [134, 216]) {
+        box(a, 7, 9, 20, "#854937");
+        rect(a - 1, 7, 11, 3, "#3a3131");
+        rect(a + 1, 10, 2, 11, "#c06e4b");
+      }
+      box(114, 29, 132, 43, "#c2865b");
+      for (let j = 32; j < 69; j += 3) rect(115, j, 130, 1, "#e3aa74");
+      for (let a of [123, 144, 172, 204, 226])
+        for (let b of [34, 53]) {
+          box(a - 2, b - 1, 13, 14, "#d4b07d");
+          box(a, b, 9, 12, "#48404a");
+          rect(a + 1, b + 1, 3, 9, "#ffbf68");
+          rect(a + 5, b + 1, 3, 9, "#ef8840");
+          rect(a, b + 5, 9, 1, ink);
+        }
+      box(172, 51, 16, 19, "#623837");
+      rect(179, 52, 1, 17, ink);
+      rect(182, 59, 1, 2, gold);
+      for (let j = 0; j < 17; j++)
+        rect(
+          125 - j,
+          13 + j,
+          110 + 2 * j,
+          1,
+          j % 4 === 0 ? "#3e333a" : "#51404a",
+        );
+      rect(105, 29, 150, 4, ink);
+      for (let b of [31, 48, 68]) {
+        rect(107, b, 146, 4, "#734a3b");
+        rect(107, b, 146, 2, "#f6cb85");
+        if (b === 48) {
+          for (let a = 110; a < 252; a += 4) rect(a, 42, 2, 6, "#f9d398");
+          rect(108, 41, 144, 2, "#edb979");
+        }
+      }
+      for (let a of [112, 135, 158, 196, 219, 242]) {
+        rect(a - 1, 32, 8, 36, "#805444");
+        rect(a, 32, 5, 36, "#dfa971");
+        rect(a, 32, 3, 36, "#ffe3a4");
+        for (let b of [32, 65]) rect(a - 1, b, 8, 3, "#ffdb98");
+      }
+      for (let j = 0; j < 20; j++) {
+        rect(180 - 2 * j, 10 + j, 4 * j + 1, 1, "#402f35");
+        if (j >= 4) rect(186 - 2 * j, 10 + j, 4 * j - 11, 1, "#fbd596");
+        if (j >= 7) rect(192 - 2 * j, 10 + j, 4 * j - 23, 1, "#b9805e");
+      }
+      blob(180, 23, 4, 4, "#ffe1a0");
+      blob(180, 23, 3, 3, "#574042");
+      for (let j = 0; j < 4; j++) {
+        rect(160 - j * 2, 70 + 2 * j, 40 + 4 * j, 2, "#81523c");
+        rect(160 - j * 2, 70 + 2 * j, 40 + 4 * j, 1, "#ffc47c");
+      }
+    }
+    function oak(a, b) {
+      const bark = "#352c2b";
+      blob(a, b, 33, 5, "#2b30329c");
+      for (let j = 0; j < 5; j++)
+        line(a - 5, b - 11, a - 21 + j * 10, b - 3 + rand(3), 3, bark);
+      line(a - 8, b - 16, a - 4, 34, 12, bark);
+      line(a - 8, b - 14, a - 5, 46, 3, "#734635");
+      for (let i of [-1, 1]) {
+        line(a - 4, 53, a + i * 24, 30, 7, bark);
+        line(a + i * 24, 31, a + i * 53, 26, 4, bark);
+        line(a + i * 24, 28, a + i * 29, 8, 4, bark);
+      }
+      for (let j = 0; j < 35; j++) {
+        let u = a - 56 + rand(112),
+          v = rand(26);
+        blob(u, v, 12 + rand(9), 9 + rand(8), "#233436");
+      }
+      for (let j = 0; j < 37; j++) {
+        let u = a - 49 + rand(98),
+          v = 17 + rand(13);
+        let h = 8 + rand(30);
+        rect(u, v, 1, h, "#3c4640");
+        rect(u + 1, v + 4, 1, Math.floor(h * 0.65), "#726647");
+        if (j % 3 === 0) rect(u + 2, v + 7, 1, h - 6, "#575e46");
+      }
+      for (let j = 0; j < 80; j++) {
+        let u = a - 58 + rand(116),
+          v = rand(26);
+        blob(
+          u,
+          v,
+          4 + rand(12),
+          3 + rand(7),
+          ["#313e36", "#344536", "#445039", "#59603a"][rand(4)],
+        );
+        for (let k = 0; k < 3; k++)
+          rect(u + rand(13) - 6, v - rand(6), rand(4) + 1, 1, "#888044");
+      }
+    }
+    function cotton(a, b) {
+      rect(a - 4, b, 10, 2, "#533c32");
+      rect(a, b - 7, 1, 8, "#3c372e");
+      for (let i of [-1, 1]) {
+        rect(a + i * 3 - 2, b - 4, 5, 3, "#484531");
+        rect(a + i * 2 - 2, b - 5, 4, 2, "#797337");
+        let u = a + i * 3,
+          v = b - 6 - rand(3);
+        rect(u - 2, v, 4, 3, "#c3956b");
+        rect(u - 1, v - 1, 3, 3, "#ffdfad");
+        rect(u - 2, v, 2, 2, "#fff1ca");
+      }
+    }
+    function field() {
+      seed = 581;
+      for (let i = 0; i < 6; i++)
+        rect(
+          0,
+          10 * i,
+          360,
+          10,
+          ["#916874", "#ce7d64", "#eb9868", "#ffbd74", "#ffd589", "#e99a63"][i],
+        );
+      blob(275, 35, 12, 12, "#fff2bd");
+      for (let i = 0; i < 40; i++)
+        rect(rand(360), 18 + rand(28), 8 + rand(20), 1, "#ffe5a97a");
+      for (let i = 0; i < 95; i++)
+        blob(rand(360), 55, 10, 3 + rand(12), "#85514d");
+      rect(0, 56, 360, 14, "#c78058");
+      for (let j = 0; j < 110; j++)
+        rect(rand(360), 56 + rand(14), 1 + rand(13), 1, "#f8b76d");
+      for (let i = 0; i < 80; i++)
+        blob(rand(360), 70, 12, rand(8) + 2, "#4e4935");
+      rect(0, 72, 360, 158, "#898043");
+      for (let i = 0; i < 800; i++)
+        rect(
+          rand(360),
+          71 + rand(154),
+          2 + rand(7),
+          1,
+          ["#706337", "#bd974e", "#605335", "#ae9043"][rand(4)],
+        );
+      for (let b = 76; b < 224; b++) {
+        const mid = 180 + Math.round(12 * Math.sin((b - 77) / 25)),
+          w = 18 + Math.floor((b - 76) / 8);
+        rect(mid - w - rand(4), b, 2 * w + rand(6), 1, "#c58a54");
+        if ((b > 109 && b < 146) || (b > 186 && b < 217))
+          rect(0, b, 360, 1, "#bb804d");
+        if ((b > 113 && b < 140) || (b > 191 && b < 211))
+          rect(0, b, 360, 1, "#d99e60");
+      }
+      for (let j = 0; j < 450; j++)
+        rect(rand(360), 78 + rand(149), 1 + rand(5), 1, "#74482e46");
+      for (let side of [0, 1])
+        for (let b of [153, 167, 181, 226]) {
+          const a = side ? 215 : 0;
+          rect(a, b - 8, 139, 10, "#724c33");
+          for (let i = 0; i < 12; i++)
+            cotton(a + 6 + i * 11 + rand(3), b - 1 + rand(3));
+        }
+      house();
+      for (let a of [0, 213]) {
+        for (let b of [84, 91]) {
+          rect(a, b, 147, 4, "#4c3230");
+          rect(a, b, 147, 1, "#e8a45d");
+        }
+        for (let j = 0; j < 8; j++) {
+          box(a + 1 + j * 20, 80, 5, 19, "#915836");
+          rect(a + 2 + j * 20, 81, 3, 2, "#e2ae6c");
+        }
+      }
+      oak(28, 106);
+      oak(333, 103);
+      for (let i = 0; i < 2; i++) {
+        const a = i ? 344 : 14;
+        box(a - 9, 112, 18, 18, "#965938");
+        for (let j = 0; j < 4; j++) rect(a - 7 + j * 4, 113, 2, 16, "#c38148");
+        for (let j of [115, 125]) rect(a - 9, j, 18, 2, "#3d3636");
+      }
+      // Carpentry bench and folded cloth.
+      for (let a of [60, 293]) {
+        for (let u of [a, a + 19]) box(u, 118, 4, 12, "#925633");
+        box(a - 3, 113, 29, 8, "#b3744c");
+        rect(a - 2, 114, 27, 2, "#f2b566");
+      }
+      for (let j = 0; j < 3; j++)
+        box(62 + j, 111 - 3 * j, 15, 5, ["#977389", "#f3daad", "#677e87"][j]);
+      line(297, 115, 310, 111, 2, ink);
+      rect(307, 109, 3, 6, "#716155");
+      for (let a of [45, 313]) {
+        box(a - 7, 193, 15, 10, "#ba8040");
+        for (let j = 0; j < 6; j++)
+          blob(a - 5 + rand(11), 191 + rand(4), 2, 2, ivory);
+        for (let j = 0; j < 2; j++) rect(a - 6, 196 + j * 3, 13, 1, "#70412b");
+      }
+    }
+    function person(d, owner = false) {
+      const a = d.x,
+        b = d.y - (owner ? step % 2 : 0),
+        skin = d.skin;
+      blob(a, d.y - 1, 11, 2, "#382c2e88");
+      for (let s of [-1, 1]) {
+        box(a + 3 * s - 2, b - 9, 5, 9, "#4a4446");
+        rect(a + 3 * s - 2, b - 2, 5, 2, ink);
+        const reach =
+          !owner && d.status === "Working" && beat % 2 === 0 ? 2 : 0;
+        box(a + s * 7 - 2, b - 15 - reach, 5, 10, d.shirt);
+        rect(a + s * 7 - 1, b - 9 - reach, 3, 3, skin);
+      }
+      box(a - 6, b - 16, 13, 11, d.shirt);
+      if (d === team[0] || d === team[3]) {
+        for (let i = 0; i < 9; i++)
+          rect(
+            a - 5 - Math.floor(i / 2),
+            b - 11 + i,
+            11 + 2 * Math.floor(i / 2),
+            1,
+            i === 8 ? ink : d.shirt,
+          );
+        rect(a - 4, b - 10, 9, 7, "#e4bc8d");
+      } else if (owner) {
+        rect(a - 2, b - 16, 5, 9, "#895345");
+        rect(a - 1, b - 15, 3, 3, ink);
+        rect(a - 5, b - 13, 2, 4, ivory);
+      } else rect(a - 5, b - 8, 11, 2, "#523938");
+      box(a - 6, b - 26, 13, 12, skin);
+      rect(a - 5, b - 23, 10, 2, "#40253650");
+      for (let s of [-1, 1]) rect(a + s * 3, b - 20, 1, 2, ink);
+      rect(a - 1, b - 16, 3, 1, "#562e2b");
+      box(a - 6, b - 28, 13, 6, d.hair);
+      if (owner || d === team[2]) {
+        box(a - 7, b - 31, 15, 7, d.hair);
+        rect(a - 6, b - 26, 13, 2, "#794630");
+        box(a - 11, b - 25, 23, 4, d.hair);
+        rect(a - 9, b - 24, 17, 1, ivory);
+      } else if (d === team[1]) {
+        rect(a - 5, b - 29, 10, 3, ink);
+        rect(a - 7, b - 25, 2, 6, ink);
+        rect(a + 5, b - 25, 2, 6, ink);
+      } else {
+        box(a - 3, b - 31, 8, 5, d.hair);
+        rect(a - 5, b - 25, 10, 1, ivory);
+      }
+      if (owner) {
+        rect(a - 4, b - 39, 9, 2, gold);
+        rect(a - 2, b - 37, 5, 2, gold);
+        rect(a, b - 35, 1, 1, gold);
+      }
+    }
+    function label(d) {
+      const a = d.x,
+        b = d.y - 41,
+        t = ["? ", "! ", "> ", "+ "][d.i] + d.name;
+      ctx.font = "bold 8px monospace";
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "center";
+      const w = Math.ceil(ctx.measureText(t).width / 2) + 4;
+      box(a - w, b - 6, w * 2, 12, d.c);
+      rect(a - 2, b + 6, 5, 1, ink);
+      rect(a - 1, b + 7, 3, 1, ink);
+      ctx.fillStyle = ink;
+      ctx.fillText(t, a, b + 1);
+    }
+    team.forEach((d, i) => (d.i = i));
+    field();
+    const landscape = ctx.getImageData(0, 0, 360, 224);
+    function draw() {
+      ctx.putImageData(landscape, 0, 0);
+      const target = team[selected];
+      blob(target.x, target.y, 15, 4, gold);
+      blob(target.x, target.y, 13, 3, "#a86d48");
+      const player = {
+        x,
+        y,
+        skin: "#e9ae7f",
+        hair: "#ecc380",
+        shirt: "#f5d6a1",
+      };
+      for (const d of [...team, player].sort((a, b) => a.y - b.y))
+        person(d, d === player);
+      team.forEach(label);
+    }
+    function focusPerson() {
+      const d = team[selected];
+      $("#focus").innerHTML =
+        "<b>" +
+        d.name +
+        " · " +
+        d.job +
+        "</b><small>" +
+        d.title +
+        " · " +
+        d.status +
+        "</small>";
+      draw();
+    }
+    function showView(view) {
+      $(".scene").hidden = view === "thread";
+      $("#thread").hidden = view !== "thread";
+      $("#ledger").hidden = view !== "ledger";
+      canvas.inert = view !== "floor";
+      $(".actions").hidden = $("footer").hidden = view !== "floor";
+    }
+    function openThread() {
+      const d = team[selected];
+      $("#threadTitle").textContent = d.name + " · " + d.title;
+      $("#request").textContent = d.request;
+      $("#progress").textContent = d.progress;
+      $("#latest").textContent = d.event;
+      $("#detail").textContent = d.activity;
+      $("#draft").value = drafts[selected];
+      showView("thread");
+      $("#draft").focus({ preventScroll: true });
+    }
+    $("#draft").oninput = (e) => {
+      drafts[selected] = e.target.value;
+    };
+    $("#open").onclick = openThread;
+    $("#return").onclick = inspect;
+    function back() {
+      showView("floor");
+      canvas.focus({ preventScroll: true });
+    }
+    function visit(i) {
+      back();
+      selected = i;
+      const d = team[i];
+      x = d.x + (d.x < 180 ? 26 : -26);
+      y = d.y + 9;
+      focusPerson();
+    }
+    function inspect() {
+      if (!$("#ledger").hidden) return back();
+      const d = team[selected];
+      visit(selected);
+      $("#title").textContent = d.name + " / " + d.title;
+      $("article").style.setProperty(
+        "--from",
+        d.x / 3.6 + "% " + (d.y < 150 ? "8%" : "92%"),
+      );
+      $("#event").textContent = d.event;
+      $("#activity").textContent = d.activity;
+      showView("ledger");
+      $("#open").focus({ preventScroll: true });
+    }
+    $("#next").onclick = () => visit((selected + 1) % team.length);
+    $("#inspect").onclick = inspect;
+    $("#close").onclick = back;
+    function nearest(a, b) {
+      return team.reduce((p, d) =>
+        Math.hypot(d.x - a, d.y - 16 - b) < Math.hypot(p.x - a, p.y - 16 - b)
+          ? d
+          : p,
+      );
+    }
+    canvas.onclick = (e) => {
+      const r = canvas.getBoundingClientRect();
+      let a = ((e.clientX - r.left) * 360) / r.width,
+        b = ((e.clientY - r.top) * 224) / r.height;
+      const d = nearest(a, b);
+      if (Math.abs(a - d.x) < 45 && Math.abs(b - d.y + 20) < 30) visit(d.i);
+      else move(Math.round(a), Math.round(b));
+    };
+    function move(a, b) {
+      canvas.focus({ preventScroll: true });
+      a = Math.min(348, Math.max(12, a));
+      b = Math.min(221, Math.max(108, b));
+      if (!team.some((d) => Math.abs(a - d.x) < 15 && Math.abs(b - d.y) < 11)) {
+        x = a;
+        y = b;
+        step++;
+      }
+      selected = nearest(x, y - 16).i;
+      focusPerson();
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (!$("#thread").hidden) {
+        if (k === "escape" && !e.isComposing) inspect();
+        return;
+      }
+      if (k === "escape") return back();
+      if (e.repeat && ["e", "n"].includes(k)) return;
+      if (k === "e" && !$("#ledger").hidden) return back();
+      if (!$("#ledger").hidden) return;
+      if (k === " " && e.target.tagName === "BUTTON") return;
+      const dir = {
+        a: [-1, 0],
+        d: [1, 0],
+        w: [0, -1],
+        s: [0, 1],
+        arrowleft: [-1, 0],
+        arrowright: [1, 0],
+        arrowup: [0, -1],
+        arrowdown: [0, 1],
+      }[k];
+      if (dir) {
+        e.preventDefault();
+        move(x + dir[0] * 5, y + dir[1] * 5);
+      } else if (k === "e") inspect();
+      else if (k === "n") visit((selected + 1) % team.length);
+    });
+    focusPerson();
+    if (!reducedMotion)
+      setInterval(() => {
+        if (!canvas.inert) {
+          beat++;
+          draw();
+        }
+      }, 550);
+  </script>
+</html>

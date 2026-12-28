@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Middle Mismanagement · Office concept</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: var(--foreground, inherit);
+      font: 14px var(--font-sans, system-ui);
+      color-scheme: light dark;
+    }
+    main {
+      max-width: 1000px;
+      margin: auto;
+    }
+    header,
+    footer,
+    .actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    header {
+      justify-content: space-between;
+      margin: 0 0 10px;
+    }
+    strong {
+      font-size: 16px;
+      letter-spacing: -0.4px;
+    }
+    small,
+    footer {
+      font-size: 12px;
+      color: var(--muted-foreground, inherit);
+    }
+    .scene {
+      position: relative;
+      isolation: isolate;
+    }
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      image-rendering: pixelated;
+      cursor: crosshair;
+      border-radius: var(--radius, 8px);
+    }
+    button {
+      color: inherit;
+      font: inherit;
+      font-weight: 600;
+      border: 1px solid var(--border, #9998);
+      border-radius: 6px;
+      background: var(--secondary, transparent);
+      cursor: pointer;
+      padding: 7px 11px;
+    }
+    button:hover {
+      filter: brightness(1.17);
+      border-color: currentColor;
+    }
+    .actions {
+      margin-top: 10px;
+      font-size: 13px;
+    }
+    #focus {
+      flex: 1;
+      min-width: 125px;
+      line-height: 1.4;
+    }
+    #focus b,
+    #focus small {
+      display: block;
+    }
+    footer {
+      margin-top: 10px;
+      gap: 6px 15px;
+    }
+    kbd {
+      font: 600 11px var(--font-mono, monospace);
+      letter-spacing: 1px;
+    }
+    #inspect {
+      background: #ffd675;
+      color: #39273f;
+      border-color: #c78b53;
+    }
+    #monitor {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #231935a8;
+      border-radius: var(--radius, 8px);
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #thread {
+      max-height: max(320px, 65vw);
+      overflow: auto;
+      min-height: 320px;
+      line-height: 1.45;
+      padding: 16px;
+      background: var(--card, #182331);
+      color: var(--card-foreground, #eee);
+      border-radius: var(--radius, 8px);
+    }
+    #thread p {
+      margin: 4px 0 16px;
+      white-space: pre-wrap;
+    }
+    #thread textarea {
+      display: block;
+      width: 100%;
+      margin: 6px 0;
+      padding: 10px;
+      border: 1px solid var(--border, #888);
+      border-radius: 6px;
+      background: var(--background, #242433);
+      color: var(--foreground, #eee);
+      font: inherit;
+    }
+    #open {
+      display: block;
+      margin: 8px 0 0 auto;
+      background: #39273f;
+      color: #fff1cc;
+    }
+    #activity {
+      white-space: pre-wrap;
+    }
+    @media (max-width: 550px) {
+      #focus {
+        flex-basis: 100%;
+      }
+      .actions {
+        gap: 5px;
+      }
+      .actions button {
+        padding: 6px 5px;
+      }
+    }
+
+    article {
+      width: 82%;
+      background: #f5d5a6;
+      color: #39273f;
+      border: 3px solid #39273f;
+      box-shadow:
+        inset 0 -5px #cb946f,
+        0 4px #39273f;
+      border-radius: 12px;
+      padding: 10px 14px 16px;
+      font: clamp(11px, 2vw, 15px)/1.5 monospace;
+    }
+    article header {
+      margin: 0 0 6px;
+      font-weight: 700;
+    }
+    article button {
+      background: #fff1cc;
+      border-color: #895e62;
+      padding: 4px 8px;
+    }
+    .screen {
+      background: #152d39;
+      color: #91ffcd;
+      border: 4px solid #75505a;
+      box-shadow: inset 0 0 0 2px #171b30;
+      border-radius: 8px;
+      padding: 12px;
+    }
+    #event {
+      color: #ffd675;
+      display: block;
+      margin-bottom: 5px;
+    }
+    @media (max-width: 500px) {
+      header {
+        gap: 3px;
+      }
+      strong {
+        font-size: 14px;
+      }
+      article {
+        width: 96%;
+        padding: 5px 8px 10px;
+      }
+      .screen {
+        padding: 7px;
+      }
+      .actions {
+        font-size: 12px;
+      }
+      button {
+        padding: 7px;
+      }
+      footer {
+        gap: 4px 9px;
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      article {
+        animation: lean-in 0.22s ease-out;
+        transform-origin: var(--from);
+      }
+      @keyframes lean-in {
+        from {
+          transform: scale(0.12);
+          opacity: 0.3;
+        }
+        to {
+          transform: scale(1);
+          opacity: 1;
+        }
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <strong>Middle Mismanagement</strong
+      ><small>Engineering · 6 sample threads</small>
+    </header>
+    <div class="scene">
+      <canvas
+        width="360"
+        height="224"
+        tabindex="0"
+        aria-label="Office floor. Move with WASD or arrow keys. Select the next desk with N. Inspect with E."
+      ></canvas>
+      <div id="monitor" hidden>
+        <article role="dialog" aria-labelledby="title">
+          <header>
+            <span id="title"></span><button id="close">Back ↩</button>
+          </header>
+          <div class="screen">
+            <span id="event"></span><span id="activity"></span>
+          </div>
+          <button id="open">Open full thread →</button>
+        </article>
+      </div>
+    </div>
+    <section id="thread" hidden aria-labelledby="threadTitle">
+      <header>
+        <strong id="threadTitle"></strong><button id="return">← Monitor</button>
+      </header>
+      <small>You</small>
+      <p id="request"></p>
+      <small>Agent</small>
+      <p id="progress"></p>
+      <small id="latest"></small>
+      <p id="detail"></p>
+      <label for="draft">Your instructions</label>
+      <textarea
+        rows="2"
+        id="draft"
+        placeholder="Type a sample reply…"
+      ></textarea>
+      <small>Demo only · Drafts stay here until reload. Nothing is sent.</small>
+    </section>
+    <div class="actions">
+      <div id="focus" aria-live="polite"></div>
+      <button id="next">Next desk</button><button id="inspect">Inspect</button
+      ><button id="slam">Slam desk</button><button id="bark">Bark order</button>
+    </div>
+    <footer>
+      <span><kbd>WASD</kbd> Walk</span><span><kbd>E</kbd> Inspect</span
+      ><span><kbd>SPACE</kbd> Slam</span><span><kbd>B</kbd> Bark</span
+      ><span>Click a desk to visit</span>
+    </footer>
+  </main>
+  <script>
+    const $ = (s) => document.querySelector(s),
+      canvas = $("canvas"),
+      ctx = canvas.getContext("2d");
+    const ink = "#30233e",
+      paper = "#fff0c6",
+      gold = "#ffce61",
+      mint = "#77f0be",
+      pink = "#ff827d",
+      sky = "#8dd9ff";
+    const team = [
+      [
+        "Login fix",
+        "Working",
+        mint,
+        "EDIT  src/auth.ts",
+        "Updating the session refresh check.\n+ if (session.expired) return renew()",
+        "#874038",
+        "#ffc18c",
+        "#4395af",
+      ],
+      [
+        "Search UI",
+        "Question",
+        gold,
+        "INPUT REQUESTED",
+        "Should search include archived threads?\nI can make this an optional filter.",
+        "#403251",
+        "#c97c56",
+        "#be6587",
+      ],
+      [
+        "Build tests",
+        "Failed",
+        pink,
+        "TEST  pnpm test",
+        "41 passed · 1 failed\nExpected “Ready”, received “Starting”.",
+        "#df8140",
+        "#ffd0a4",
+        "#7069bb",
+      ],
+      [
+        "Docs",
+        "Ready",
+        sky,
+        "LAST REPLY",
+        "Added two setup examples to README.md.\nReady for review.",
+        "#543042",
+        "#9f5749",
+        "#de7858",
+      ],
+      [
+        "Dark mode",
+        "Working",
+        mint,
+        "READ  theme.css",
+        "Checking contrast in the settings panel.\nComparing the two focus ring colors.",
+        "#e9bb61",
+        "#ffc38e",
+        "#498e7a",
+      ],
+      [
+        "API client",
+        "Working",
+        mint,
+        "RUN  pnpm typecheck",
+        "Checking generated client types.\nWaiting for the command to finish.",
+        "#483857",
+        "#e29369",
+        "#4584aa",
+      ],
+    ].map(([name, status, c, event, activity, hair, skin, shirt], i) => ({
+      name,
+      status,
+      c,
+      event,
+      activity,
+      hair,
+      skin,
+      shirt,
+      x: 66 + (i % 3) * 114,
+      y: 80 + Math.floor(i / 3) * 89,
+      i,
+    }));
+    const historyByDesk = [
+      [
+        "Fix the sign-in loop when a session expires.",
+        "I found a stale session check in the login flow.",
+      ],
+      [
+        "Add a search box to the thread list.",
+        "I’ve added title matching and a keyboard shortcut. There’s one open question about scope.",
+      ],
+      [
+        "Run the build tests after the startup change.",
+        "The startup check is the only failing test. I’ll compare the render timing.",
+      ],
+      [
+        "Document local setup for both package managers.",
+        "I checked the setup scripts and wrote an example for each one.",
+      ],
+      [
+        "Make keyboard focus easy to see in dark mode.",
+        "The current focus ring blends into the background on two settings controls.",
+      ],
+      [
+        "Update the API client to the latest schema.",
+        "I regenerated the client and started a type check.",
+      ],
+    ];
+    const drafts = team.map(() => "");
+    const reducedMotion = matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    let barking = false;
+    let x = 222,
+      y = 119,
+      selected = 1,
+      beat = 0,
+      shock = 0,
+      shout = -1,
+      step = 0;
+    const lines = [
+      "I SAID YESTERDAY!",
+      "TYPE LOUDER!",
+      "WHO APPROVED THIS?",
+      "MORE GREEN TESTS!",
+    ];
+    function rect(x, y, w, h, c) {
+      ctx.fillStyle = c;
+      ctx.fillRect(Math.round(x), Math.round(y), w, h);
+    }
+    function box(x, y, w, h, c, edge = ink) {
+      rect(x, y, w, h, edge);
+      rect(x + 1, y + 1, w - 2, h - 2, c);
+    }
+    function shadow(x, y, w) {
+      rect(x + 2, y, w - 4, 5, "#62446160");
+      rect(x, y + 1, w, 3, "#62446160");
+    }
+    function plant(x, y) {
+      shadow(x - 8, y - 2, 17);
+      box(x - 5, y - 9, 11, 10, "#c3694d");
+      box(x - 6, y - 10, 13, 4, "#ffad68");
+      rect(x - 3, y - 6, 3, 5, "#eb9456");
+      for (let [dx, h] of [
+        [-8, 17],
+        [7, 19],
+        [-4, 23],
+        [3, 26],
+        [0, 16],
+      ]) {
+        rect(x + dx / 2, y - h + 4, 2, h - 13, "#21454a");
+        box(x + dx - 3, y - h, 7, 9, "#327467");
+        rect(x + dx - 2, y - h + 1, 4, 5, "#63b77a");
+        rect(x + dx - 2, y - h + 1, 2, 3, "#b1d87a");
+      }
+    }
+    function room() {
+      rect(0, 0, 360, 224, "#b37363");
+      for (let j = 0; j < 19; j++)
+        for (let i = -1; i < 10; i++) {
+          let a = i * 40 + (j % 2) * 20,
+            b = 40 + j * 10;
+          rect(
+            a,
+            b,
+            39,
+            9,
+            ["#df996d", "#eaa674", "#e5a171", "#e49c6e"][(i + 3 * j + 4) % 4],
+          );
+          rect(a + 2, b + 1, 20, 1, "#f4b77b");
+          rect(a + 23, b + 6, 9, 1, "#bb705a55");
+        }
+      rect(0, 0, 360, 42, "#e9b180");
+      rect(0, 28, 360, 14, "#a66660");
+      for (let a = 0; a < 360; a += 7) rect(a, 28, 1, 14, "#75465a");
+      rect(0, 27, 360, 2, "#774359");
+      rect(0, 40, 360, 3, ink);
+      rect(0, 43, 360, 3, "#975a5b88");
+      for (let a of [22, 136, 250]) {
+        box(a, 1, 88, 32, "#955763");
+        rect(a + 3, 3, 82, 26, "#f69083");
+        for (let k = 0; k < 5; k++)
+          rect(
+            a + 3,
+            6 + k * 4,
+            82,
+            4,
+            ["#ff9d85", "#ffb481", "#ffce87", "#ffdc91", "#ffe19a"][k],
+          );
+        for (let k = 0; k < 11; k++) {
+          let h = 4 + ((k * 7 + a) % 13),
+            u = a + 3 + 7 * k;
+          rect(u, 30 - h, 8, h, "#ac6680");
+          rect(u + 1, 31 - h, 2, 2, "#ffc683");
+          rect(u + 4, 32 - h, 2, 2, "#f49b82");
+        }
+        for (let k = 0; k < 8; k++)
+          rect(
+            a + 3 + k * 10,
+            24 + (k % 3) * 2,
+            11,
+            6 - (k % 3) * 2,
+            "#724e71",
+          );
+        for (let k = 0; k <= 4; k++) rect(a + 2 + k * 20, 2, 3, 29, "#704058");
+        rect(a, 1, 88, 3, "#623e56");
+        rect(a + 2, 4, 84, 2, "#c37361");
+        rect(a + 2, 8, 84, 1, "#cf7a67");
+        box(a - 2, 30, 92, 5, "#ffdb97");
+        rect(a - 1, 35, 90, 2, "#814455");
+        for (let k = 0; k < 4; k++)
+          for (let j = 0; j < 70; j++)
+            rect(a + 5 + k * 20 - j * 0.5, 43 + j, 17, 1, "#ffe48f35");
+      }
+      box(114, 6, 18, 20, "#995154");
+      rect(116, 8, 14, 16, "#ffdf94");
+      rect(118, 10, 10, 7, "#dc6950");
+      rect(119, 18, 8, 2, "#85515b");
+      rect(120, 21, 6, 1, "#85515b");
+      box(231, 8, 14, 14, ink);
+      rect(233, 9, 10, 12, paper);
+      rect(232, 10, 12, 10, paper);
+      rect(237, 11, 1, 5, ink);
+      rect(237, 15, 4, 1, ink);
+      for (let a of [0, 354]) {
+        rect(a, 0, 6, 224, "#653951");
+        rect(a + 1, 0, 3, 224, "#97515b");
+      }
+      for (let a of [8, 338]) {
+        box(a, 107, 14, 26, "#8c7278");
+        for (let j = 0; j < 3; j++) {
+          box(a + 1, 108 + 8 * j, 12, 8, "#c49784");
+          rect(a + 5, 110 + 8 * j, 5, 2, "#704457");
+        }
+        box(a + 3, 103, 10, 5, paper);
+        rect(a + 5, 104, 7, 1, "#e2936c");
+      }
+      plant(16, 60);
+      plant(344, 60);
+      plant(16, 212);
+      plant(344, 212);
+      // Carpet runner
+      box(37, 111, 286, 24, "#985368", "#783f5e");
+      rect(39, 113, 282, 20, "#f2ad6e");
+      rect(40, 114, 280, 18, "#a14f5d");
+      for (let k = 44; k < 318; k += 8) {
+        rect(k, 116, 3, 1, "#d87c64");
+        rect(k, 129, 3, 1, "#d87c64");
+      }
+      for (let k = 46; k < 318; k += 14) {
+        rect(k, 122, 5, 2, "#b45b5a");
+        rect(k + 2, 121, 1, 4, "#ce7460");
+      }
+    }
+    function desk(d) {
+      const { x, y, c, i } = d,
+        hot = selected === i;
+      shadow(x - 39, y + 13, 82);
+      box(x - 37, y - 14, 74, 30, "#456074");
+      rect(x - 36, y - 13, 72, 3, "#8bb3ad");
+      rect(x - 35, y - 9, 70, 20, "#4d7882");
+      for (let a of [-36, 31]) box(x + a, y + 6, 6, 12, "#714556");
+      box(x - 38, y - 6, 76, 20, "#a05d57");
+      rect(x - 37, y - 5, 74, 14, "#efa76a");
+      rect(x - 37, y - 5, 74, 2, "#ffd28b");
+      rect(x - 37, y + 9, 74, 2, "#ffcf82");
+      box(x - 9, y + 1, 18, 5, "#a7857a");
+      box(x - 12, y - 13, 24, 17, "#ffe0a0");
+      rect(x - 11, y + 1, 22, 2, "#bc856c");
+      box(x - 10, y - 11, 20, 12, "#153445");
+      rect(x - 8, y - 9, 10, 1, c);
+      rect(x - 8, y - 7, 5, 1, c);
+      rect(x - 2, y - 7, 6, 1, "#e38a77");
+      rect(x - 8, y - 5, 8, 1, sky);
+      rect(x - 8, y - 3, 4, 1, c);
+      if (beat % 2 && d.status === "Working") rect(x - 3, y - 3, 2, 1, paper);
+      rect(x + 8, y + 1, 2, 1, "#4eb974");
+      box(x - 10, y + 5, 21, 5, paper);
+      for (let k = -8; k < 10; k += 3) rect(x + k, y + 6, 2, 2, "#9c796f");
+      box(x + 16, y + 1, 7, 6, "#fff1bf");
+      rect(x + 17, y + 2, 5, 2, "#733f3b");
+      rect(x + 23, y + 2, 2, 3, ink);
+      for (let k = 0; k < 2; k++) {
+        box(x - 31 + k * 2, y - 3 - k * 2, 12, 10, "#fff1c8");
+        rect(x - 27 + k * 2, y - k * 2, 6, 1, "#a47d7a");
+      }
+      if (i % 2) {
+        box(x + 26, y - 10, 7, 12, "#ec8d73");
+        rect(x + 28, y - 8, 3, 3, paper);
+      } else {
+        box(x + 26, y - 4, 7, 6, "#b8674e");
+        rect(x + 27, y - 9, 5, 6, "#406c57");
+        rect(x + 28, y - 11, 3, 5, "#94bd71");
+      }
+      if (hot)
+        for (let s of [-1, 1]) {
+          rect(x + s * 41 - 1, y - 16, 2, 34, gold);
+          rect(x + (s === 1 ? 35 : -42), y - 17, 8, 2, gold);
+          rect(x + (s === 1 ? 35 : -42), y + 17, 8, 2, gold);
+        }
+      const startled = shock > 0 && hot,
+        lift = startled && !reducedMotion ? (barking ? 2 : 5) : 0,
+        b = y + 17 - lift;
+      shadow(x - 12, y + 22, 25);
+      rect(x - 8, b - 4, 16, 12, ink);
+      rect(x - 7, b - 4, 14, 11, d.shirt);
+      for (let s of [-1, 1]) {
+        let t =
+          b -
+          8 +
+          (d.status === "Working" ? (beat + i + (s > 0 ? 1 : 0)) % 2 : 1);
+        box(x + s * 9 - 2, t, 5, 8, d.shirt);
+        rect(x + s * 9 - 1, t + 1, 3, 3, d.skin);
+      }
+      box(x - 7, b - 13, 15, 13, d.skin);
+      rect(x - 8, b - 11, 17, 7, ink);
+      rect(x - 7, b - 12, 15, 8, d.hair);
+      rect(x - 5, b - 14, 11, 3, ink);
+      rect(x - 5, b - 13, 11, 3, d.hair);
+      rect(x - 5, b - 11, 7, 1, "#ffdfa04d");
+      rect(x - 5, b - 6, 11, 4, d.hair);
+      if (i === 1 || i === 4) {
+        box(x - 10, b - 12, 6, 7, d.hair);
+        box(x + 5, b - 12, 6, 7, d.hair);
+      }
+      if (i === 2 || i === 5) {
+        rect(x - 8, b - 9, 2, 6, sky);
+        rect(x + 7, b - 9, 2, 6, sky);
+        rect(x - 6, b - 14, 13, 2, sky);
+      }
+      if (startled) {
+        if (barking) {
+          rect(x - 15, b - 14, 2, 6, sky);
+          rect(x - 18, b - 11, 2, 3, sky);
+        }
+        rect(x - 6, b - 10, 13, 9, d.skin);
+        for (let side of [-1, 1]) {
+          rect(x + side * 3 - 2, b - 9, 4, 4, paper);
+          rect(x + side * 3 - 1, b - 8, 2, 2, ink);
+        }
+        rect(x - 1, b - 4, 3, 3, ink);
+      }
+      box(x - 8, y + 17, 17, 10, "#44405b");
+      rect(x - 7, y + 18, 15, 2, "#77708a");
+      rect(x - 5, y + 27, 11, 1, ink);
+    }
+    function boss() {
+      let a = x,
+        b = y - (step % 2);
+      shadow(a - 10, y - 3, 20);
+      for (let s of [-1, 1]) {
+        box(a + s * 4 - 3, b - 6, 6, 6, "#343350");
+        rect(a + s * 4 - 3, b - 2, 6, 2, ink);
+      }
+      box(a - 8, b - 15, 17, 11, "#3e4266");
+      rect(a - 3, b - 14, 7, 7, paper);
+      rect(a, b - 13, 2, 8, "#e63345");
+      rect(a - 1, b - 12, 4, 2, "#d92b36");
+      for (let s of [-1, 1]) {
+        box(a + s * 9 - 2, b - 13, 5, 8, "#3b3a5c");
+        rect(a + s * 9 - 1, b - 8, 3, 3, "#ffa376");
+      }
+      box(a - 8, b - 26, 17, 13, "#ffb47c");
+      rect(a - 6, b - 28, 13, 3, ink);
+      rect(a - 5, b - 27, 11, 3, "#ffb47c");
+      rect(a - 3, b - 26, 4, 1, paper);
+      for (let s of [-1, 1]) {
+        rect(a + s * 8 - 1, b - 24, 3, 7, ink);
+        rect(a + s * 8, b - 23, 1, 4, "#c9a59e");
+        rect(a + s * 4 - 2, b - 21, 5, 4, ink);
+        rect(a + s * 4 - 1, b - 20, 2, 2, paper);
+        rect(a + s * 3 - 1, b - 16, 4, 2, ink);
+      }
+      rect(a - 1, b - 18, 3, 2, "#f1835c");
+      rect(a - 1, b - 16, 3, 1, ink);
+      rect(a - 3, b - 35, 7, 2, gold);
+      rect(a - 2, b - 33, 5, 1, gold);
+      rect(a - 1, b - 32, 3, 1, gold);
+    }
+    function label(x, y, msg, c) {
+      ctx.font = "bold 8px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      let w = Math.ceil(ctx.measureText(msg).width / 2) + 5;
+      box(x - w, y - 6, w * 2, 12, c);
+      rect(x - 2, y + 6, 5, 1, ink);
+      rect(x - 1, y + 7, 3, 1, ink);
+      ctx.fillStyle = ink;
+      ctx.fillText(msg, x, y + 1);
+    }
+    function draw() {
+      ctx.save();
+      if (!reducedMotion && !barking && shock > 8)
+        ctx.translate(shock % 2 ? 2 : -2, 0);
+      room();
+      let drawn = false;
+      for (let d of team) {
+        if (!drawn && y < d.y + 8) {
+          boss();
+          drawn = true;
+        }
+        desk(d);
+      }
+      if (!drawn) boss();
+      for (let d of team)
+        label(
+          d.x,
+          d.y - 24,
+          ["> ", "? ", "! ", "+ ", "> ", "> "][d.i] + d.name,
+          d.c,
+        );
+      if (shock > 0)
+        label(
+          Math.max(54, Math.min(306, x)),
+          Math.max(9, y - 44),
+          lines[shout],
+          paper,
+        );
+      ctx.restore();
+    }
+    function focusDesk() {
+      const d = team[selected];
+      $("#focus").innerHTML =
+        "<b>" +
+        d.name +
+        " · " +
+        d.status +
+        "</b><small>" +
+        d.event +
+        "</small>";
+      draw();
+    }
+    function showView(view) {
+      $(".scene").hidden = view === "thread";
+      $("#thread").hidden = view !== "thread";
+      $("#monitor").hidden = view !== "monitor";
+      canvas.inert = view !== "floor";
+      $(".actions").hidden = $("footer").hidden = view !== "floor";
+    }
+    function openThread() {
+      const d = team[selected];
+      $("#threadTitle").textContent = d.name + " · " + d.status;
+      $("#request").textContent = historyByDesk[selected][0];
+      $("#progress").textContent = historyByDesk[selected][1];
+      $("#latest").textContent = d.event;
+      $("#detail").textContent = d.activity;
+      $("#draft").value = drafts[selected];
+      showView("thread");
+      $("#draft").focus({ preventScroll: true });
+    }
+    $("#draft").oninput = (e) => {
+      drafts[selected] = e.target.value;
+    };
+    $("#open").onclick = openThread;
+    $("#return").onclick = inspect;
+    function back() {
+      shock = 0;
+      showView("floor");
+      canvas.focus({ preventScroll: true });
+    }
+    function visit(i) {
+      back();
+      selected = i;
+      const d = team[i];
+      x = d.x + 42;
+      y = d.y + 39;
+      focusDesk();
+    }
+    function inspect() {
+      if (!$("#monitor").hidden) return back();
+      const d = team[selected];
+      visit(selected);
+      $("#title").textContent = d.name + " / " + d.status;
+      $("article").style.setProperty(
+        "--from",
+        d.x / 3.6 + "% " + (d.y < 100 ? "8%" : "92%"),
+      );
+      $("#event").textContent = d.event;
+      $("#activity").textContent = d.activity;
+      showView("monitor");
+      $("#open").focus({ preventScroll: true });
+    }
+    let reactionTimer;
+    function reactToBoss(bark) {
+      barking = bark;
+      clearTimeout(reactionTimer);
+      visit(selected);
+      shout = (shout + 1) % lines.length;
+      shock = 12;
+      if (reducedMotion)
+        reactionTimer = setTimeout(() => {
+          shock = 0;
+          draw();
+        }, 1100);
+      draw();
+    }
+    $("#next").onclick = () => visit((selected + 1) % 6);
+    $("#inspect").onclick = inspect;
+    $("#close").onclick = back;
+    $("#slam").onclick = () => reactToBoss(false);
+    $("#bark").onclick = () => reactToBoss(true);
+    function nearest(a, b) {
+      return team.reduce((p, d) =>
+        Math.hypot(d.x - a, d.y + 10 - b) < Math.hypot(p.x - a, p.y + 10 - b)
+          ? d
+          : p,
+      );
+    }
+    canvas.onclick = (e) => {
+      const r = canvas.getBoundingClientRect();
+      let a = ((e.clientX - r.left) * 360) / r.width,
+        b = ((e.clientY - r.top) * 224) / r.height;
+      const d = nearest(a, b);
+      if (Math.abs(a - d.x) < 45 && Math.abs(b - d.y) < 34) visit(d.i);
+      else move(Math.round(a), Math.round(b));
+    };
+    function move(a, b) {
+      shock = 0;
+      canvas.focus({ preventScroll: true });
+      a = Math.min(348, Math.max(12, a));
+      b = Math.min(221, Math.max(49, b));
+      if (
+        !team.some(
+          (d) => Math.abs(a - d.x) < 41 && b > d.y - 11 && b < d.y + 30,
+        )
+      ) {
+        x = a;
+        y = b;
+        step++;
+      }
+      selected = nearest(x, y).i;
+      focusDesk();
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (!$("#thread").hidden) {
+        if (k === "escape" && !e.isComposing) inspect();
+        return;
+      }
+      if (k === "escape") return back();
+      if (e.repeat && ["e", "b", "n"].includes(k)) return;
+      if (k === "e" && !$("#monitor").hidden) return back();
+      if (!$("#monitor").hidden) return;
+      if (k === " " && e.target.tagName === "BUTTON") return;
+      const dir = {
+        a: [-1, 0],
+        d: [1, 0],
+        w: [0, -1],
+        s: [0, 1],
+        arrowleft: [-1, 0],
+        arrowright: [1, 0],
+        arrowup: [0, -1],
+        arrowdown: [0, 1],
+      }[k];
+      if (dir) {
+        e.preventDefault();
+        move(x + dir[0] * 5, y + dir[1] * 5);
+      } else if (k === "e") inspect();
+      else if (k === "n") visit((selected + 1) % 6);
+      else if (k === "b") reactToBoss(true);
+      else if (k === " ") {
+        e.preventDefault();
+        if (!e.repeat) reactToBoss(false);
+      }
+    });
+    focusDesk();
+    if (!reducedMotion)
+      setInterval(() => {
+        beat++;
+        if (shock > 0) shock--;
+        if (!canvas.inert && (shock > 0 || beat % 3 === 0)) draw();
+      }, 85);
+  </script>
+</html>
